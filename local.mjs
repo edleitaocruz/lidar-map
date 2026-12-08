@@ -52,6 +52,15 @@ async function loadLogin() {
 }
 
 await loadLogin();
+if (process.argv.includes('--save-dgt-pages')) {
+  const { savePages } = await import('./lib/dgt.mjs');
+  process.env.LOCAL_STORE = path.join(root, 'data');
+  const dir = path.join(root, 'dgt-pages');
+  console.log('Signing in to DGT and saving its pages and scripts...');
+  const out = await savePages(dir);
+  console.log(out.join('\n') + `\n\nSaved to ${dir}`);
+  process.exit(0);
+}
 process.env.LOCAL_STORE = path.join(root, 'data');
 process.env.LIDAR_DEBUG ??= '1';
 
