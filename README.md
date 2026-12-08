@@ -7,6 +7,22 @@ canopy height), lay it over a street map or satellite imagery, and orbit it in 3
 
 Only what is on screen is loaded, at the detail the zoom needs, so large areas and phones both work.
 
+## Run it on your own computer
+
+Needs Node.js 20 or newer and git. In Terminal:
+
+```
+cd ~/projects
+git clone https://github.com/edleitaocruz/lidar-map
+cd lidar-map
+node local.mjs
+```
+
+The first start asks for your DGT login (saved in `.dgt-login.json`, readable only by you), then opens
+<http://localhost:8888>. Keep the Terminal window open while you use it; Ctrl+C stops it. Downloaded
+sheets are kept in `data/`. To update later: `git pull`, then `node local.mjs` again.
+`node local.mjs --forget-login` deletes the saved login.
+
 ## Data sources
 
 | Where | Source | Detail | Bare earth / with trees |

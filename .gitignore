@@ -2,3 +2,5 @@ node_modules/
 .netlify/
 __pycache__/
 *.log
+data/
+.dgt-login.json
