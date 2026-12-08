@@ -53,6 +53,7 @@ async function loadLogin() {
 
 await loadLogin();
 process.env.LOCAL_STORE = path.join(root, 'data');
+process.env.LIDAR_DEBUG ??= '1';
 
 const routes = [];
 for (const f of fs.readdirSync(path.join(root, 'netlify/functions')).filter(f => f.endsWith('.mjs'))) {
