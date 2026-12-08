@@ -79,7 +79,7 @@ async function loadTile(k, url) {
     if (res.status === 204) {
       const why = res.headers.get('X-Tile-Status');
       tiles.set(k, { st: 'pending', why, t: performance.now() });
-      if (why === 'unsearched') schedulePrepare(true);
+      if (why === 'unsearched') schedulePrepare(true, Number(k.split('/')[2]));
       return;
     }
     if (!res.ok) { tiles.set(k, { st: res.status === 404 ? 'empty' : 'error', t: performance.now() }); return; }
@@ -602,13 +602,20 @@ async function checkSources() {
   if (detailUsable() && detail.needsPrepare) schedulePrepare(false);
 }
 
-function schedulePrepare(force) { clearTimeout(prepareT); prepareT = setTimeout(() => prepare(force), force ? 50 : 300); }
+function schedulePrepare(force, z) { clearTimeout(prepareT); prepareT = setTimeout(() => prepare(force, z), force ? 50 : 300); }
+/** The detailed-tile zoom the 2D map asks for right now (same rule as buildGrid, at full quality). */
+function detailTileZoom() {
+  const qFull = Math.min(DPR, Math.sqrt(2.2e6 / Math.max(1, W * H))), lws = res() / qFull;
+  return clamp(Math.ceil(Math.log2(WORLD / (256 * lws)) - 0.25), detail.minZoom, detail.maxZoom);
+}
 
 const prepared = [];            // boxes already listed, per source and level
 let lastForced = 0;
-async function prepare(force) {
+async function prepare(force, zTile) {
   if (!detailUsable() || preparing) return;
-  const z = Math.round(V.z), level = z >= 16 ? 'hi' : 'lo', id = detail.id;
+  // List the sheets for the zoom the tiles are actually requested at (it can be sharper than the
+  // map zoom on high-density screens), so the server's sheet level and the tiles' level match.
+  const z = zTile || detailTileZoom(), level = z >= 16 ? 'hi' : 'lo', id = detail.id;
   const [w, s, e, n] = viewBbox();
   const inside = prepared.some(p => p.id === id && p.level === level && w >= p.b[0] && s >= p.b[1] && e <= p.b[2] && n <= p.b[3]);
   if (inside && !(force && Date.now() - lastForced > 10000)) return;
