@@ -28,7 +28,7 @@ const yToLat = y => (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) / D2R;
 const resAt = z => WORLD / (256 * 2 ** z);
 
 /* ---------- state ---------- */
-const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 2, r: 12, rg: 0.5, base: 'none', op: 1, d3: false, swX: 0.5, labels: true };
+const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 2, r: 12, rg: 0.5, hr: 10, opn: 'pos', base: 'none', op: 1, d3: false, swX: 0.5, labels: true };
 const V = { mx: 0, my: 0, z: 17 };
 let W = 0, H = 0, DPR = 1, interacting = false;
 let detail = null;            // the detailed source covering this view, from /api/sources
@@ -51,11 +51,15 @@ const tkey = (src, surf, z, x, y) => `${src}/${surf}/${z}/${x}/${y}`;
 
 function want(src, surf, z, x, y, prio) {
   const k = tkey(src, surf, z, x, y), t = tiles.get(k);
-  if (t) { t.t = performance.now(); return t; }
-  if (!queue.has(k)) {
-    const url = src === 'g' ? CFG.global.url.replace('{z}', z).replace('{x}', x).replace('{y}', y) : `/api/tile/${src}/${surf}/${z}/${x}/${y}`;
-    queue.set(k, { url, prio, group: src === 'g' ? 'g' : 'd' });
-  } else queue.get(k).prio = Math.min(queue.get(k).prio, prio);
+  const url = () => (src === 'g' ? CFG.global.url.replace('{z}', z).replace('{x}', x).replace('{y}', y) : `/api/tile/${src}/${surf}/${z}/${x}/${y}`);
+  if (t) {
+    t.t = performance.now();
+    // A tile whose data changed on the server (an area finished loading) is fetched again; the old one stays on screen meanwhile.
+    if (t.stale && t.st === 'ok') { t.stale = false; queue.set(k, { url: url(), prio, group: 'd' }); pump(); }
+    return t;
+  }
+  if (!queue.has(k)) queue.set(k, { url: url(), prio, group: src === 'g' ? 'g' : 'd' });
+  else queue.get(k).prio = Math.min(queue.get(k).prio, prio);
   pump();
   return null;
 }
@@ -67,27 +71,45 @@ function pump() {
       for (const [k, q] of queue) if (q.group === g && (!best || q.prio < best.prio)) { best = q; bk = k; }
       if (!best) break;
       queue.delete(bk); active[g]++;
-      tiles.set(bk, { st: 'loading', t: performance.now() });
+      const old = tiles.get(bk);
+      if (!(old && old.st === 'ok')) tiles.set(bk, { st: 'loading', t: performance.now() });
       loadTile(bk, best.url).finally(() => { active[g]--; pump(); });
     }
   }
 }
 
 async function loadTile(k, url) {
+  const old = tiles.get(k), keepOld = old && old.st === 'ok';
   try {
     const res = await fetch(url);
     if (res.status === 204) {
       const why = res.headers.get('X-Tile-Status');
-      tiles.set(k, { st: 'pending', why, t: performance.now() });
-      if (why === 'unsearched') schedulePrepare(true, Number(k.split('/')[2]));
+      if (!keepOld) tiles.set(k, { st: 'pending', why, t: performance.now() });
+      if (why === 'unsearched') schedulePrepare(true);
       return;
     }
-    if (!res.ok) { tiles.set(k, { st: res.status === 404 ? 'empty' : 'error', t: performance.now() }); return; }
+    if (!res.ok) { if (!keepOld) tiles.set(k, { st: res.status === 404 ? 'empty' : 'error', t: performance.now() }); return; }
+    // Partial: the loaded 50 cm data is drawn, but the 2 m data around it is still to come.
+    const partial = res.headers.get('X-Tile-Partial');
     const z = await decodeTerrarium(await res.blob());
-    tiles.set(k, { st: 'ok', z, t: performance.now() });
+    tiles.set(k, { st: 'ok', z, partial: !!partial, t: performance.now() });
+    if (partial === 'unsearched') schedulePrepare(true);
     tileEpoch++; tileArrived();
-  } catch { tiles.set(k, { st: 'error', t: performance.now() }); }
+  } catch { if (!keepOld) tiles.set(k, { st: 'error', t: performance.now() }); }
   trimCache();
+}
+
+/** Marks detailed tiles over a Mercator box as out of date, so they are fetched again when next drawn. */
+function markStale(x0, y0, x1, y1) {
+  let n = 0;
+  for (const [k, t] of tiles) {
+    const [src, , zs, xs, ys] = k.split('/'); if (src === 'g') continue;
+    const tw = WORLD / 2 ** zs, tx0 = xs * tw - HALF, ty1 = HALF - ys * tw;
+    if (tx0 > x1 || tx0 + tw < x0 || ty1 < y0 || ty1 - tw > y1) continue;
+    if (t.st === 'ok') t.stale = true; else if (t.st !== 'loading') tiles.delete(k);
+    n++;
+  }
+  if (n) (S.d3 ? tileArrived() : draw());
 }
 
 const decCanvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(256, 256) : Object.assign(document.createElement('canvas'), { width: 256, height: 256 });
@@ -164,6 +186,13 @@ function sampleMosaic(m, mx, my, bilinear) {
 }
 
 const detailUsable = () => !!(detail && detail.ready && V.z >= detail.minZoom - 0.5);
+/** Sharpest detailed zoom worth asking for: full detail inside loaded areas, 2 m level elsewhere. */
+const COARSE_MAX = 16;
+function detailMaxZoom(x0, y0, x1, y1) {
+  if (!detail) return COARSE_MAX;
+  for (const b of storedBoxes()) if (b[0] < x1 && b[2] > x0 && b[1] < y1 && b[3] > y0) return detail.maxZoom;
+  return Math.min(COARSE_MAX, detail.maxZoom);
+}
 const surfacesHere = () => (detailUsable() ? detail.surfaces : ['g']);
 
 /** Elevation grid of ow×oh pixels covering the box with top-left (wx0, wy0), ws metres (Mercator) per pixel. */
@@ -175,8 +204,8 @@ function buildGrid(surf, ow, oh, wx0, wy0, ws, opt = {}) {
   const g = opt.detailOnly ? null : mosaic('g', 'g', kG, wx0, y1, x1, wy0, request, CFG.global.maxZoom);
   let d = null;
   if (detailUsable() && detail.surfaces.includes(surf)) {
-    const kD = clamp(lvl(detail.maxZoom), detail.minZoom, detail.maxZoom);
-    d = mosaic(detail.id, surf, kD, wx0, y1, x1, wy0, request, detail.maxZoom, detail.minZoom);
+    const dMax = detailMaxZoom(wx0, y1, x1, wy0), kD = clamp(lvl(dMax), detail.minZoom, dMax);
+    d = mosaic(detail.id, surf, kD, wx0, y1, x1, wy0, request, dMax, detail.minZoom);
   }
   const out = new Float32Array(ow * oh);
   const bilG = ws < resAt(kG) * 0.9, bilD = d && ws < resAt(d.k) * 0.9;
@@ -214,6 +243,40 @@ function lrmField(z, w, h, rad) {
   }
   return out;
 }
+/** Horizon angles in 8 directions out to rpx pixels (samples spaced wider with distance).
+ *  want 'svf': sky-view factor (0..1); 'pos' / 'neg': openness in degrees; 'rrim': (pos − neg) / 2 in degrees. */
+const HZ_DIRS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+function horizonField(z, w, h, res, rpx, want) {
+  const steps = []; for (let s = 1; s <= rpx; s = Math.max(s + 1, Math.round(s * 1.3))) steps.push(s);
+  const out = new Float32Array(w * h), ex = S.ex, R2D = 180 / Math.PI, ns = steps.length;
+  const offs = HZ_DIRS.map(([dx, dy]) => ({ dx, dy, inv: steps.map(s => 1 / (s * res * (dx && dy ? Math.SQRT2 : 1))) }));
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const i = r * w + c, z0 = z[i];
+    if (z0 !== z0) { out[i] = NaN; continue; }
+    let accHi = 0, accLo = 0;
+    for (const { dx, dy, inv } of offs) {
+      let hi = -Infinity, lo = Infinity;
+      for (let k = 0; k < ns; k++) {
+        const cc = c + dx * steps[k], rr = r + dy * steps[k];
+        if (cc < 0 || rr < 0 || cc >= w || rr >= h) break;
+        const v = z[rr * w + cc]; if (v !== v) continue;
+        const t = (v - z0) * ex * inv[k];
+        if (t > hi) hi = t; if (t < lo) lo = t;
+      }
+      if (hi === -Infinity) { hi = 0; lo = 0; }
+      if (want === 'svf') accHi += hi > 0 ? hi / Math.sqrt(1 + hi * hi) : 0;
+      else { accHi += Math.atan(hi); accLo += Math.atan(lo); }
+    }
+    if (want === 'svf') out[i] = 1 - accHi / 8;
+    else {
+      const pos = 90 - accHi / 8 * R2D, neg = 90 + accLo / 8 * R2D;
+      out[i] = want === 'pos' ? pos : want === 'neg' ? neg : (pos - neg) / 2;
+    }
+  }
+  return out;
+}
+const HORIZON = { svf: 1, open: 1, rrim: 1 };
+
 const lightVec = (az, alt) => { const A = az * D2R, E = alt * D2R; return [Math.sin(A) * Math.cos(E), Math.cos(A) * Math.cos(E), Math.sin(E)]; };
 const lerp = (a, b, t) => a + (b - a) * t;
 const RAMP = [[0, [44, 82, 70]], [0.3, [120, 140, 88]], [0.55, [205, 190, 130]], [0.8, [184, 128, 80]], [1, [240, 232, 220]]];
@@ -253,6 +316,20 @@ function shadeGrid(d, w, h, from, to, z, mode, res, other, field, lohi) {
         s = 0.75 + 0.25 * Math.max(0, (gx * L[0] + gy * L[1] + L[2]) * nn);
         if (t >= 0) { R = lerp(238, 178, t); G = lerp(236, 64, t); B = lerp(228, 40, t); } else { R = lerp(238, 22, -t); G = lerp(236, 104, -t); B = lerp(228, 128, -t); }
         R *= s; G *= s; B *= s;
+      } else if (mode === 'svf') {
+        // Open sky is light; ditches, sunken paths and wall foundations go dark.
+        const f = field[i], t = f !== f ? 1 : clamp((f - 0.66) / 0.34, 0, 1);
+        R = lerp(14, 246, t); G = lerp(16, 242, t); B = lerp(18, 232, t);
+      } else if (mode === 'open') {
+        // Positive: raised features light. Negative is flipped so hollows read dark too.
+        const f = field[i]; let t = f !== f ? 0.5 : clamp((f - 62) / 30, 0, 1);
+        if (S.opn === 'neg') t = 1 - t;
+        R = lerp(14, 246, t); G = lerp(16, 242, t); B = lerp(18, 232, t);
+      } else if (mode === 'rrim') {
+        // Red Relief Image Map: ridge (light) to valley (dark), and the steeper the redder.
+        const f = field[i], L = f !== f ? 0.5 : clamp(0.5 + f / 12, 0, 1);
+        const deg = Math.atan(Math.sqrt(gx * gx + gy * gy)) / D2R, sat = Math.min(1, deg / 38), v = 24 + 231 * L;
+        R = v; G = v * (1 - 0.82 * sat); B = v * (1 - 0.9 * sat);
       } else if (mode === 'elev') {
         const col = ramp((v - lo) / span); s = 0.45 + 0.65 * Math.max(0, (gx * L[0] + gy * L[1] + L[2]) * nn);
         R = col[0] * s; G = col[1] * s; B = col[2] * s;
@@ -283,6 +360,17 @@ function renderRelief(d, ow, oh, wx0, wy0, ws, split = null, levelWs = ws) {
   const p = plan(), lat = yToLat(wy0 - oh * ws / 2), res = ws * Math.cos(lat * D2R);
   const grid = (s, o = {}) => buildGrid(s === 'g' ? 'dtm' : s, ow, oh, wx0, wy0, ws, { levelWs, ...o });
   const one = (s, from, to) => {
+    if (HORIZON[p.mode]) {
+      // The horizon search looks past the edges, so the grid is built with a margin and cropped after.
+      const rpx = clamp(Math.round(S.hr / res), 3, 64), pad = rpx;
+      const pw = ow + 2 * pad, ph = oh + 2 * pad;
+      const zp = buildGrid(s === 'g' ? 'dtm' : s, pw, ph, wx0 - pad * ws, wy0 + pad * ws, ws, { levelWs });
+      const fp = horizonField(zp, pw, ph, res, rpx, p.mode === 'svf' ? 'svf' : p.mode === 'rrim' ? 'rrim' : S.opn);
+      const z = new Float32Array(ow * oh), field = new Float32Array(ow * oh);
+      for (let r = 0; r < oh; r++) { const o = (r + pad) * pw + pad; z.set(zp.subarray(o, o + ow), r * ow); field.set(fp.subarray(o, o + ow), r * ow); }
+      shadeGrid(d, ow, oh, from, to, z, p.mode, res, null, field, null);
+      return z;
+    }
     const z = grid(s), other = p.other ? grid(p.other, { detailOnly: true }) : null;
     const field = p.mode === 'lrm' ? lrmField(z, ow, oh, Math.max(1, Math.round(S.r / res))) : p.mode === 'chm' ? grid(s, { detailOnly: true }) : null;
     shadeGrid(d, ow, oh, from, to, z, p.mode, res, other, field, p.mode === 'elev' ? range(z) : null);
@@ -412,11 +500,12 @@ function paint() {
   if (!W || !H) return;
   const r = res(), wx0 = V.mx - W / 2 * r, wy0 = V.my + H / 2 * r;
   cBase.setTransform(DPR, 0, 0, DPR, 0, 0); drawBase(cBase, W, H, wx0, wy0, r);
-  const qFull = Math.min(DPR, Math.sqrt(2.2e6 / (W * H))), q = interacting || loading ? Math.min(qFull, Math.sqrt(0.6e6 / (W * H))) : qFull;
+  const qTiles = Math.min(DPR, Math.sqrt(2.2e6 / (W * H))), qFull = HORIZON[S.mode] ? Math.min(qTiles, Math.sqrt(1.4e6 / (W * H))) : qTiles;
+  const q = interacting || loading ? Math.min(qFull, Math.sqrt((HORIZON[S.mode] ? 0.35e6 : 0.6e6) / (W * H))) : qFull;
   const ow = Math.max(1, Math.round(W * q)), oh = Math.max(1, Math.round(H * q));
   if (off.width !== ow || off.height !== oh) { off.width = ow; off.height = oh; }
   const img = cOff.createImageData(ow, oh);
-  renderRelief(img.data, ow, oh, wx0, wy0, r * W / ow, S.swX, r / qFull);
+  renderRelief(img.data, ow, oh, wx0, wy0, r * W / ow, S.swX, r / qTiles);
   cOff.putImageData(img, 0, 0);
   cRelief.setTransform(1, 0, 0, 1, 0, 0); cRelief.clearRect(0, 0, cvRelief.width, cvRelief.height);
   cRelief.imageSmoothingEnabled = true; cRelief.drawImage(off, 0, 0, cvRelief.width, cvRelief.height);
@@ -428,6 +517,7 @@ function paintOver() {
   cOver.setTransform(DPR, 0, 0, DPR, 0, 0); cOver.clearRect(0, 0, W, H);
   // Village and place names over the relief, so small localities can be found by eye.
   if (S.labels && S.base !== 'map') { const r = res(); drawLabels(cOver, W, H, V.mx - W / 2 * r, V.my + H / 2 * r, r, 1); }
+  drawAreas(cOver);
   const p = plan();
   if (p.right) {
     const x = S.swX * W;
@@ -580,7 +670,9 @@ const G3 = (() => {
 /* ---------- detailed sources: discovery, downloads ---------- */
 const sourceCache = new Map();
 let prepareT = 0, preparing = false;
-let fetchQ = [], fetching = 0, fetchDone = 0, fetchTotal = 0, fetchErr = null;
+// Two download queues: the 2 m sheets the view needs (they follow the view, and go first because
+// they are small), and the 50 cm sheets of areas you chose to load (they keep going wherever you look).
+let viewQ = [], areaQ = [], fetching = 0, viewDone = 0, viewTotal = 0, fetchErr = null, current = null;
 const inFlight = new Set();
 const unitKey = u => `${u.coll}/${u.num}`;
 
@@ -599,46 +691,39 @@ async function checkSources() {
   }
   const next = out.find(x => x.ready) || out[0] || null;
   const changed = JSON.stringify(next) !== JSON.stringify(detail);
+  if (next) lastDetail = next;
   detail = next;
   if (changed) { ui(); draw(); }
   if (detailUsable() && detail.needsPrepare) schedulePrepare(false);
 }
+let lastDetail = null;            // the most recent detailed source seen (areas keep using it when you zoom out)
 
-function schedulePrepare(force, z) { clearTimeout(prepareT); prepareT = setTimeout(() => prepare(force, z), force ? 50 : 300); }
-/** The detailed-tile zoom the 2D map asks for right now (same rule as buildGrid, at full quality). */
-function detailTileZoom() {
-  const qFull = Math.min(DPR, Math.sqrt(2.2e6 / Math.max(1, W * H))), lws = res() / qFull;
-  return clamp(Math.ceil(Math.log2(WORLD / (256 * lws)) - 0.25), detail.minZoom, detail.maxZoom);
-}
+function schedulePrepare(force) { clearTimeout(prepareT); prepareT = setTimeout(() => prepare(force), force ? 50 : 300); }
 
-const prepared = [];            // boxes already listed, per source and level
+const prepared = [];            // boxes whose 2 m sheets were already listed
 let lastForced = 0;
-async function prepare(force, zTile) {
+async function prepare(force) {
   if (!detailUsable() || preparing) return;
-  // List the sheets for the zoom the tiles are actually requested at (it can be sharper than the
-  // map zoom on high-density screens), so the server's sheet level and the tiles' level match.
-  const z = zTile || detailTileZoom(), level = z >= 16 ? 'hi' : 'lo', id = detail.id;
-  const [w, s, e, n] = viewBbox();
-  const inside = prepared.some(p => p.id === id && p.level === level && w >= p.b[0] && s >= p.b[1] && e <= p.b[2] && n <= p.b[3]);
+  const id = detail.id, [w, s, e, n] = viewBbox();
+  const inside = prepared.some(p => p.id === id && w >= p.b[0] && s >= p.b[1] && e <= p.b[2] && n <= p.b[3]);
   if (inside && !(force && Date.now() - lastForced > 10000)) return;
   if (force) lastForced = Date.now();
   // Ask for a box a little larger than the view, so small pans need no new listing.
   const dx = (e - w) * 0.25, dy = (n - s) * 0.25, bbox = [w - dx, s - dy, e + dx, n + dy];
   preparing = true;
   try {
-    const r = await fetch(`/api/prepare?src=${detail.id}&z=${z}&bbox=${bbox.map(v => v.toFixed(5)).join(',')}`);
+    const r = await fetch(`/api/prepare?src=${detail.id}&z=${Math.round(V.z)}&bbox=${bbox.map(v => v.toFixed(5)).join(',')}`);
     const j = await r.json();
     if (!r.ok) { fetchErr = j.error || `HTTP ${r.status}`; if (r.status === 401) detail.ready = false; ui(); return; }
     fetchErr = null;
-    const here = { id, level, b: bbox };
+    const here = { id, b: bbox };
     prepared.push(here);
     // The newest view wins: its sheets (nearest the centre first) replace whatever was still queued.
-    // Sheets of a place left behind are dropped, and that place is listed again if you go back.
     const wanted = j.units.filter(u => !u.cached && !inFlight.has(unitKey(u)));
-    const dropped = fetchQ.filter(q => !wanted.some(u => unitKey(u) === unitKey(q))).length;
-    fetchQ = wanted;
+    const dropped = viewQ.filter(q => !wanted.some(u => unitKey(u) === unitKey(q))).length;
+    viewQ = wanted;
     if (dropped) prepared.splice(0, prepared.length, here);
-    fetchDone = 0; fetchTotal = fetchQ.length + fetching;
+    viewDone = 0; viewTotal = viewQ.length + (current && !current.area ? 1 : 0);
     retryPending();
     runFetches(); ui();
   } catch (e) { fetchErr = e.message; ui(); }
@@ -646,21 +731,238 @@ async function prepare(force, zTile) {
 }
 
 function runFetches() {
-  while (fetching < 1 && fetchQ.length) {
-    const u = fetchQ.shift(); fetching++; inFlight.add(unitKey(u));
+  while (fetching < 1 && (viewQ.length || areaQ.length)) {
+    const u = viewQ.length ? viewQ.shift() : areaQ.shift(), src = u.src || detail?.id || lastDetail?.id;
+    if (!src) return;
+    fetching++; inFlight.add(unitKey(u)); current = u; ui(); draw();
+    let ok = false;
     // A sheet that takes over 4 minutes is given up on, so one stuck download never blocks the rest.
-    fetch(`/api/fetch?src=${detail.id}&coll=${encodeURIComponent(u.coll)}&num=${encodeURIComponent(u.num)}`, { method: 'POST', signal: AbortSignal.timeout(240000) })
+    fetch(`/api/fetch?src=${src}&coll=${encodeURIComponent(u.coll)}&num=${encodeURIComponent(u.num)}`, { method: 'POST', signal: AbortSignal.timeout(240000) })
       .then(async r => { if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || `HTTP ${r.status}`); } })
-      .then(() => { fetchErr = null; })
+      .then(() => { fetchErr = null; ok = true; })
       .catch(e => { fetchErr = `Could not download sheet ${u.num}: ${e.name === 'TimeoutError' ? 'it took too long; it will be tried again later' : e.message}`; })
-      .finally(() => { fetching--; inFlight.delete(unitKey(u)); fetchDone = Math.min(fetchDone + 1, fetchTotal); retryPending(); ui(); runFetches(); if (!fetching && !fetchQ.length) { fetchDone = fetchTotal = 0; ui(); } });
+      .finally(() => {
+        fetching--; inFlight.delete(unitKey(u)); current = null;
+        if (u.area) areaSheetDone(u, ok);
+        else { viewDone = Math.min(viewDone + 1, viewTotal); retryPending(); }
+        if (!viewQ.length && !(current && !current.area)) viewDone = viewTotal = 0;
+        ui(); draw(); runFetches();
+      });
   }
 }
 
 function retryPending() {
   let n = 0;
-  for (const [k, t] of tiles) if (t.st === 'pending' || t.st === 'error') { tiles.delete(k); n++; }
+  for (const [k, t] of tiles) {
+    if (t.st === 'pending' || t.st === 'error') { tiles.delete(k); n++; }
+    else if (t.partial && !t.stale) { t.stale = true; n++; }
+  }
   if (n) { S.d3 ? tileArrived() : draw(); }
+}
+
+/* ---------- detailed areas: pin, rings of 1 km squares, load, saved list ---------- */
+const AR = { pinning: false, pin: null, rings: 0, data: null, checking: false, err: null, id: null, name: '', seq: 0 };
+let areas = [];                                   // saved areas, from /api/areas
+const areaProg = new Map();                       // area id -> { name, done, total, failed }
+const ringToMerc = ring => ring.map(([lo, la]) => [lonToX(lo), latToY(la)]);
+const boxOf = pts => [Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))];
+let boxCache = null;
+/** Mercator boxes of squares with stored 50 cm data, from saved areas and the current pin. */
+function storedBoxes() {
+  if (boxCache) return boxCache;
+  boxCache = [];
+  for (const a of areas) for (const c of a.cells) if (c.s > 0) boxCache.push(boxOf(ringToMerc(c.ring)));
+  if (AR.data) for (const c of AR.data.cells) if (c.units.some(u => u.stored)) boxCache.push(boxOf(ringToMerc(c.ring)));
+  return boxCache;
+}
+const invalidateBoxes = () => { boxCache = null; };
+
+/* How many squares this device handles comfortably: each fully viewed square holds about 36 MB of
+   elevation tiles (both surfaces at 50 cm) in the browser. Uses the memory the browser reports
+   (Chrome, Edge, Android), else a cautious guess (Safari reports none), and the graphics limits. */
+const BUDGET = (() => {
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const phone = matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 820;
+  const mem = navigator.deviceMemory || (ios ? (phone ? 3 : 4) : phone ? 4 : 8);
+  let tex = 4096;
+  try { const g = document.createElement('canvas').getContext('webgl2'); if (g) tex = g.getParameter(g.MAX_TEXTURE_SIZE); else tex = 2048; } catch {}
+  let n = mem * 1024 * (phone || ios ? 0.12 : 0.25) / 36;
+  if (tex < 8192) n *= 0.75;
+  const squares = Math.max(4, Math.round(n));
+  return { squares, mem, reported: !!navigator.deviceMemory, phone: phone || ios };
+})();
+
+let areaT = 0;
+function fetchArea() {
+  clearTimeout(areaT);
+  AR.checking = true; AR.err = null; ui();
+  areaT = setTimeout(async () => {
+    const seq = ++AR.seq, src = (detail || lastDetail)?.id;
+    if (!AR.pin || !src) return;
+    try {
+      const r = await fetch(`/api/area?src=${src}&lon=${AR.pin.lon.toFixed(6)}&lat=${AR.pin.lat.toFixed(6)}&rings=${AR.rings}`), j = await r.json();
+      if (seq !== AR.seq) return;
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      AR.data = { ...j, src };
+    } catch (e) { if (seq === AR.seq) AR.err = e.message; }
+    if (seq === AR.seq) { AR.checking = false; invalidateBoxes(); ui(); draw(); }
+  }, 120);
+}
+
+function areaSummary() {
+  const d = AR.data; if (!d) return null;
+  const cells = d.cells.length, empty = d.cells.filter(c => !c.units.length).length;
+  const sheets = d.cells.flatMap(c => c.units), todo = sheets.filter(u => !u.stored && !inFlight.has(unitKey(u)) && !areaQ.some(q => unitKey(q) === unitKey(u)));
+  const busy = sheets.filter(u => !u.stored && (inFlight.has(unitKey(u)) || areaQ.some(q => unitKey(q) === unitKey(u)))).length;
+  const withData = cells - empty;
+  return { cells, empty, withData, sheets: sheets.length, todo, busy, stored: sheets.length - todo.length - busy, mb: Math.round(todo.length * d.mbPerSheet) };
+}
+
+function placePin(lon, lat) {
+  AR.pin = { lon, lat }; AR.rings = 0; AR.data = null; AR.id = null; AR.name = ''; AR.pinning = false;
+  cvOver.classList.remove('pin');
+  fetchArea(); draw();
+}
+function setPinning(on) {
+  AR.pinning = on; cvOver.classList.toggle('pin', on); ui();
+}
+async function pinName() {
+  try { const n = placeName(await geoFetch(`${CFG.geocoder}/reverse?format=jsonv2&lat=${AR.pin.lat}&lon=${AR.pin.lon}&zoom=14&accept-language=${encodeURIComponent(navigator.language || 'en')}`)); if (n) return n; } catch {}
+  return $('#title').textContent || 'Area';
+}
+
+async function loadArea() {
+  const sm = areaSummary(); if (!sm || !AR.pin) return;
+  const d = AR.data, id = AR.id || (AR.id = 'a' + Date.now().toString(36));
+  if (!AR.name) { $('#areaLoad').disabled = true; $('#areaLoad').textContent = 'Naming the area…'; AR.name = await pinName(); }
+  // Nearest the pin first.
+  const units = [...d.cells].sort((x, y) => (x.di ** 2 + x.dj ** 2) - (y.di ** 2 + y.dj ** 2))
+    .flatMap(c => c.units.filter(u => !u.stored && !inFlight.has(unitKey(u))).map(u => ({ coll: u.coll, num: u.num, area: id, src: d.src, cell: c })));
+  areaQ = [...areaQ.filter(q => q.area !== id && !units.some(u => unitKey(u) === unitKey(q))), ...units];
+  areaProg.set(id, { name: AR.name, done: 0, total: units.length, failed: 0 });
+  const rec = { id, src: d.src, name: AR.name, lon: AR.pin.lon, lat: AR.pin.lat, rings: AR.rings, cells: d.cells.map(c => ({ ring: c.ring, units: c.units.map(u => ({ coll: u.coll, num: u.num })) })) };
+  try { await fetch('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rec) }); } catch {}
+  setTitle(AR.name); titleLock = { mx: V.mx, my: V.my, z: V.z };
+  await refreshAreas();
+  runFetches(); ui();
+}
+
+function areaSheetDone(u, ok) {
+  const p = areaProg.get(u.area);
+  if (p) { p.done++; if (!ok) p.failed++; }
+  if (ok) {
+    // Mark the sheet stored wherever it is shown, and refresh the map tiles over its square.
+    if (AR.data) for (const c of AR.data.cells) for (const x of c.units) if (unitKey(x) === unitKey(u)) x.stored = true;
+    for (const a of areas) if (a.id === u.area && u.cell) { const c = a.cells.find(c => JSON.stringify(c.ring) === JSON.stringify(u.cell.ring)); if (c) c.s = Math.min(c.n, c.s + 1); a.stored = Math.min(a.total, a.stored + 1); }
+    invalidateBoxes();
+    if (u.cell) { const b = boxOf(ringToMerc(u.cell.ring)); markStale(b[0], b[1], b[2], b[3]); }
+  }
+  if (p && p.done >= p.total) setTimeout(refreshAreas, 300);
+}
+
+async function refreshAreas() {
+  try { const r = await fetch('/api/areas'); if (r.ok) areas = (await r.json()).areas; } catch {}
+  invalidateBoxes(); ui(); draw();
+}
+
+/** Fits the map to a saved area and makes it the current pin, so it can be grown or reloaded. */
+function openArea(a) {
+  const b = boxOf(a.cells.flatMap(c => ringToMerc(c.ring)).concat([[lonToX(a.lon), latToY(a.lat)]]));
+  V.mx = (b[0] + b[2]) / 2; V.my = (b[1] + b[3]) / 2;
+  V.z = clamp(Math.log2(WORLD / (256 * Math.max((b[2] - b[0]) / W, (b[3] - b[1]) / H) * 1.25)), 3, 18);
+  AR.pin = { lon: a.lon, lat: a.lat }; AR.rings = a.rings; AR.id = a.id; AR.name = a.name; AR.data = null; AR.pinning = false;
+  setTitle(a.name); titleLock = { mx: V.mx, my: V.my, z: V.z };
+  if (S.d3) { S.d3 = false; }
+  fetchArea(); ui(); draw(); idle();
+}
+
+/** Draws saved areas and the current pin's squares on the 2D overlay. */
+function drawAreas(ctx) {
+  const poly = ring => { ctx.beginPath(); ringToMerc(ring).forEach(([mx, my], i) => { const [x, y] = toScr(mx, my); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); };
+  ctx.save();
+  // Fills only while squares are small on screen; zoomed in, just outlines, so the relief reads clearly.
+  const cellPx = 1000 / (res() * Math.cos(yToLat(V.my) * D2R)), fillK = clamp((420 - cellPx) / 260, 0, 1);
+  const fill = (rgb, a) => { if (a * fillK > 0.01) { ctx.fillStyle = `rgba(${rgb},${a * fillK})`; ctx.fill(); } };
+  for (const a of areas) {
+    if (a.id === AR.id && AR.pin) continue;
+    for (const c of a.cells) {
+      if (!c.n) continue;
+      poly(c.ring); fill('79,182,194', c.s >= c.n ? 0.16 : 0.07);
+      ctx.strokeStyle = 'rgba(79,182,194,0.55)'; ctx.lineWidth = 1; ctx.stroke();
+    }
+  }
+  if (AR.pin && AR.data) {
+    const sm = areaSummary(), over = sm.withData > BUDGET.squares;
+    for (const c of AR.data.cells) {
+      poly(c.ring);
+      const n = c.units.length, st = c.units.filter(u => u.stored).length, busy = c.units.some(u => !u.stored && (inFlight.has(unitKey(u)) || areaQ.some(q => unitKey(q) === unitKey(u))));
+      if (!n) { ctx.fillStyle = 'rgba(120,120,120,0.38)'; ctx.fill(); continue; }
+      if (st === n) fill('79,182,194', 0.30);
+      else if (busy) { ctx.fillStyle = c.units.some(u => inFlight.has(unitKey(u))) ? 'rgba(230,167,90,0.34)' : 'rgba(230,167,90,0.14)'; ctx.fill(); }
+      else if (st) fill('79,182,194', 0.15);
+      ctx.setLineDash(st === n ? [] : [6, 4]);
+      ctx.strokeStyle = st === n ? (fillK ? '#4fb6c2' : 'rgba(79,182,194,0.6)') : over ? '#e6a75a' : 'rgba(255,255,255,0.9)'; ctx.lineWidth = st === n && !fillK ? 1 : 1.6; ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  if (AR.pin) {
+    const [x, y] = toScr(lonToX(AR.pin.lon), latToY(AR.pin.lat));
+    ctx.fillStyle = '#4fb6c2'; ctx.strokeStyle = '#0c1a1c'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.bezierCurveTo(x - 4, y - 9, x - 10, y - 12, x - 10, y - 20); ctx.arc(x, y - 20, 10, Math.PI, 0); ctx.bezierCurveTo(x + 10, y - 12, x + 4, y - 9, x, y); ctx.closePath();
+    ctx.fill(); ctx.stroke(); ctx.fillStyle = '#0c1a1c'; ctx.beginPath(); ctx.arc(x, y - 20, 3.5, 0, 7); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function areaUi() {
+  const src = detail || lastDetail, can = !!(src && src.ready && src.surfaces);
+  const off = !AR.pin && (!detail || !detail.ready);
+  $('#areaOff').hidden = !off;
+  $('#areaOff').textContent = !detail ? 'There is no detailed survey here that this app can download yet (Portugal for now). The map shows the coarse global terrain.' : detail.ready ? '' : (detail.message || 'The detailed data is not available right now.');
+  $('#areaNone').hidden = !!AR.pin || off;
+  $('#pinBtn').setAttribute('aria-pressed', AR.pinning); $('#pinBtn').textContent = AR.pinning ? 'Tap the map… (cancel)' : 'Drop a pin';
+  $('#pinTool').setAttribute('aria-pressed', AR.pinning); $('#pinTool').disabled = !can && !AR.pin;
+  $('#pinning').hidden = !AR.pinning;
+  $('#areaPin').hidden = !AR.pin;
+  if (AR.pin) {
+    const sm = areaSummary(), k = AR.rings, side = 2 * k + 1;
+    $('#ringLess').disabled = k <= 0; $('#ringMore').disabled = k >= (AR.data?.maxRings ?? 8);
+    $('#ringTxt').textContent = sm ? `${sm.cells} square${sm.cells > 1 ? 's' : ''}` : k ? 'Checking…' : '1 square';
+    $('#ringSub').textContent = k ? `about ${side} km across · ring ${k}` : '1 × 1 km · press + to grow';
+    let cost = '', canLoad = false;
+    if (AR.err) cost = `<span class="warn">${esc(AR.err)}</span>`;
+    else if (!sm) cost = 'Checking what DGT has here…';
+    else {
+      const parts = [];
+      if (!sm.withData) parts.push('DGT has no 50 cm LiDAR in these squares.');
+      else if (!sm.todo.length && !sm.busy) parts.push('Everything here is stored. Zoom in to see it at 50 cm.');
+      else {
+        if (sm.todo.length) parts.push(`<b>${sm.todo.length} sheet${sm.todo.length > 1 ? 's' : ''} to download</b> (${AR.data.measured ? '' : '≈ '}${sm.mb >= 1000 ? (sm.mb / 1000).toFixed(1) + ' GB' : sm.mb + ' MB'}, bare earth and with trees)`);
+        if (sm.busy) parts.push(`${sm.busy} downloading or waiting`);
+        if (sm.stored) parts.push(`${sm.stored} already stored`);
+        canLoad = sm.todo.length > 0;
+      }
+      if (sm.empty && sm.withData) parts.push(`${sm.empty} square${sm.empty > 1 ? 's' : ''} without data (grey)`);
+      let warn = '';
+      if (sm.withData > BUDGET.squares) warn = `<br><span class="warn">Bigger than this device handles comfortably (about ${BUDGET.squares} squares). It will still load, but zoomed-out and 3D views may be slow.</span>`;
+      cost = parts.join(' · ') + warn;
+    }
+    if (AR.checking && sm) cost = 'Checking the new ring… · ' + cost;
+    $('#areaCost').innerHTML = cost;
+    $('#areaLoad').disabled = !canLoad || AR.checking;
+    $('#areaLoad').textContent = canLoad ? (sm.stored || sm.busy ? 'Load the rest' : 'Load this area') : sm && sm.busy ? 'Loading…' : sm && sm.withData ? 'Area ready' : 'Load this area';
+    const p = AR.id && areaProg.get(AR.id), dl = $('#areaDl');
+    dl.hidden = !(p && p.done < p.total);
+    if (p && p.done < p.total) { $('#areaDlText').textContent = `Downloading ${p.done + 1} of ${p.total} sheets${p.failed ? ` · ${p.failed} failed` : ''}. About ${Math.round(5 + (AR.data?.mbPerSheet || 10) / 2)} s each. You can keep looking around.`; $('#areaDlBar').style.width = (p.done / p.total * 100) + '%'; }
+  }
+  // Saved areas
+  $('#savedH').hidden = !areas.length;
+  $('#areaList').innerHTML = areas.map(a => {
+    const p = areaProg.get(a.id), squares = a.cells.filter(c => c.n).length;
+    const st = p && p.done < p.total ? `downloading ${p.done} of ${p.total}` : a.stored >= a.total ? 'all stored' : `${a.stored} of ${a.total} sheets stored`;
+    return `<li><button class="go" data-go="${esc(a.id)}"><b>${esc(a.name)}</b><small>${squares} square${squares === 1 ? '' : 's'} · ${st}</small></button><button class="sm" data-a3="${esc(a.id)}" aria-label="Open ${esc(a.name)} in 3D">3D</button><button class="sm" data-del="${esc(a.id)}" aria-label="Remove ${esc(a.name)} from the list">✕</button></li>`;
+  }).join('');
+  $('#budgetHint').textContent = `This device: about ${BUDGET.squares} squares comfortably${BUDGET.reported ? '' : BUDGET.phone ? ' (a cautious guess: this browser does not report its memory)' : ' (estimated: this browser does not report its memory)'}.`;
 }
 
 /* ---------- place names ---------- */
@@ -809,6 +1111,9 @@ const HINTS = {
   lrm: 'Ground minus its smoothed self: red sits higher than its surroundings, blue lower. The best view for low walls and ditches.',
   elev: 'Height colours with shading, from valley floor to hilltop.',
   chm: 'Height of trees and buildings above the bare ground, from light to dark green.',
+  svf: 'How much sky each spot sees. Ditches, sunken paths and wall foundations go dark; nothing hides because of light direction. Best on bare earth.',
+  open: 'Looks all round each spot, below the horizon too. Positive sharpens raised banks, walls and mounds; negative sharpens ditches, pits and quarry cuts.',
+  rrim: 'Red Relief Image Map: ridges light, hollows dark, and the steeper the redder. Reads well on flat plateau and steep gorge at once.',
 };
 function ui() {
   const avail = surfacesHere(), both = avail.includes('dtm') && avail.includes('dsm');
@@ -827,19 +1132,22 @@ function ui() {
   document.querySelectorAll('[data-base]').forEach(b => b.setAttribute('aria-pressed', b.dataset.base === S.base));
   document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === p.mode || (b.dataset.m === 'chm' && S.mode === 'chm' && p.mode === 'chm')));
   $('#modeHint').textContent = HINTS[p.mode];
-  document.querySelectorAll('.rng[data-for]').forEach(el => el.classList.toggle('off', !el.dataset.for.split(' ').includes(p.mode)));
+  document.querySelectorAll('[data-for]').forEach(el => el.classList.toggle('off', !el.dataset.for.split(' ').includes(p.mode)));
+  $('#opPos').setAttribute('aria-pressed', S.opn === 'pos'); $('#opNeg').setAttribute('aria-pressed', S.opn === 'neg'); $('#hrO').textContent = S.hr + ' m';
   $('#azO').textContent = S.az + '°'; $('#altO').textContent = S.alt + '°'; $('#exO').textContent = S.ex + '×'; $('#rO').textContent = S.r + ' m'; $('#rgO').textContent = '±' + S.rg + ' m';
   $('#opO').textContent = Math.round(S.op * 100) + '%'; $('#op').value = S.op;
   // Data panel
   const src = [];
   if (detailUsable()) src.push(`<p><b>${esc(detail.name)}</b></p><p class="muted">${esc(detail.resolution)} · bare earth and with trees · ${esc(detail.licence)}</p>`);
+  if (detailUsable()) { const r = res(), x0 = V.mx - W / 2 * r, y1 = V.my + H / 2 * r; if (detailMaxZoom(x0, V.my - H / 2 * r, V.mx + W / 2 * r, y1) > COARSE_MAX) src.push(`<p class="muted">A loaded 50 cm area is in view.</p>`); }
   else if (detail) src.push(`<p><b>${esc(detail.name)}</b> covers this area.</p><p class="${detail.ready ? 'muted' : 'warn'}">${detail.ready ? 'Zoom in closer to load it.' : esc(detail.message || '')}</p>`);
   src.push(`<p${detailUsable() ? ' class="muted"' : ''}>${detailUsable() ? 'Outside its coverage: ' : ''}<b>${esc(CFG.global.name)}</b>, ${esc(CFG.global.resolution)}.</p>`);
   if (fetchErr) src.push(`<p class="warn">${esc(fetchErr)}</p>`);
   if (noteMsg) src.push(`<p class="warn">${esc(noteMsg)}</p>`);
   $('#source').innerHTML = src.join('');
-  const dl = $('#dl'); dl.hidden = !fetchTotal;
-  if (fetchTotal) { $('#dlText').textContent = `Downloading LiDAR sheets: ${fetchDone} of ${fetchTotal}. The first visit to an area is slow; it is stored after that.`; $('#dlBar').style.width = (fetchDone / fetchTotal * 100) + '%'; }
+  const dl = $('#dl'); dl.hidden = !viewTotal;
+  if (viewTotal) { $('#dlText').textContent = `Loading the 2 m terrain for this view: ${viewDone} of ${viewTotal} sheets. Each place is stored after its first visit.`; $('#dlBar').style.width = (viewDone / viewTotal * 100) + '%'; }
+  areaUi();
   const lbl = p.mode === 'chm' ? 'Canopy height' : p.right ? 'Swipe: bare earth | with trees' : p.main === 'g' ? 'Global terrain ≈30 m' : p.main === 'dsm' ? 'With trees' : 'Bare earth';
   $('#badge').innerHTML = `<b>${esc(lbl)}</b> · ${esc(document.querySelector(`#modes [data-m=${p.mode}]`).textContent)}${S.d3 ? ' · 3D' : ''}`;
   const attr = [CFG.bases[S.base]?.attr, S.labels && S.base !== 'map' ? CFG.labels.attr : null, detailUsable() ? detail.attribution : null, CFG.global.attribution].filter(Boolean);
@@ -856,13 +1164,33 @@ $('#d3').onclick = async () => { if (S.d3) return; if (S.surf === 'sw') S.surf =
 document.querySelectorAll('[data-base]').forEach(b => b.onclick = () => { const was = S.base; S.base = b.dataset.base; if (was === 'none' && S.base !== 'none' && S.op === 1) S.op = 0.6; if (S.base === 'none') S.op = 1; after(); });
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => { S.mode = b.dataset.m; after(); });
 $('#labels').onchange = e => { S.labels = e.target.checked; after(); };
-for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op']) {
+$('#opPos').onclick = () => { S.opn = 'pos'; after(); }; $('#opNeg').onclick = () => { S.opn = 'neg'; after(); };
+$('#pinBtn').onclick = $('#pinTool').onclick = () => { if (S.d3) { S.d3 = false; ui(); draw(); } setPinning(!AR.pinning); };
+$('#pinCancel').onclick = () => setPinning(false);
+$('#areaMove').onclick = () => setPinning(true);
+$('#areaClear').onclick = () => { AR.pin = null; AR.data = null; AR.id = null; AR.name = ''; AR.seq++; invalidateBoxes(); ui(); draw(); };
+$('#ringMore').onclick = () => { AR.rings = Math.min(AR.data?.maxRings ?? 8, AR.rings + 1); fetchArea(); };
+$('#ringLess').onclick = () => { AR.rings = Math.max(0, AR.rings - 1); fetchArea(); };
+$('#areaLoad').onclick = () => loadArea();
+$('#areaList').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const a = areas.find(x => x.id === (b.dataset.go || b.dataset.a3 || b.dataset.del)); if (!a) return;
+  if (b.dataset.del) {
+    await fetch(`/api/areas?id=${encodeURIComponent(a.id)}`, { method: 'DELETE' }).catch(() => {});
+    if (AR.id === a.id) AR.id = null;
+    return refreshAreas();
+  }
+  openArea(a);
+  if (b.dataset.a3) setTimeout(() => $('#d3').click(), 400);
+};
+for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op', 'hr']) {
   const el = $('#' + id);
   el.oninput = () => { S[id] = +el.value; ui(); if (!S.d3) { if (id === 'op') cvRelief.style.opacity = S.op; else draw(); } };
   el.onchange = () => { S[id] = +el.value; after(); };
 }
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
+  if (e.key === 'Escape' && AR.pinning) { setPinning(false); return; }
   if (e.key === 't' || e.key === 'T') { const a = surfacesHere(); if (a.includes('dsm') && a.includes('dtm')) setSurf(S.surf === 'dsm' ? 'dtm' : 'dsm'); }
   else if (e.key === '+' || e.key === '=') S.d3 ? G3.zoom(1 / 1.4) : setZoom(V.z + 1);
   else if (e.key === '-') S.d3 ? G3.zoom(1.4) : setZoom(V.z - 1);
@@ -872,9 +1200,10 @@ $('#zout').onclick = () => (S.d3 ? G3.zoom(1.4) : setZoom(V.z - 1));
 $('#home').onclick = () => { if (S.d3) return G3.home(); V.mx = lonToX(CFG.home.lon); V.my = latToY(CFG.home.lat); V.z = CFG.home.z; marker = null; titleLock = null; draw(); idle(); };
 
 /* ---------- 2D pointer ---------- */
-const pts = new Map(); let swiping = false, pinch0 = null;
+const pts = new Map(); let swiping = false, pinch0 = null, tap = null;
 cvOver.addEventListener('pointerdown', e => {
   cvOver.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.offsetX, e.offsetY]);
+  if (pts.size === 1) tap = { x: e.offsetX, y: e.offsetY, moved: false }; else tap = null;
   swiping = !!plan().right && Math.abs(e.offsetX - S.swX * W) < 22 && pts.size === 1;
   if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: V.z }; }
   interacting = true; cvOver.classList.add('drag');
@@ -888,13 +1217,17 @@ cvOver.addEventListener('pointermove', e => {
       setZoom(pinch0.z + Math.log2(Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])) / pinch0.d), (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
     } else if (pts.size === 1) { V.mx -= (e.offsetX - p[0]) * res(); V.my += (e.offsetY - p[1]) * res(); draw(); }
     pts.set(e.pointerId, [e.offsetX, e.offsetY]);
+    if (tap && Math.hypot(e.offsetX - tap.x, e.offsetY - tap.y) > 6) tap.moved = true;
   }
   readout(e.offsetX, e.offsetY);
 });
-const up2 = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = null; if (!pts.size) { swiping = false; interacting = false; cvOver.classList.remove('drag'); draw(); idle(); } };
+const up2 = e => {
+  if (AR.pinning && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') { const [mx, my] = toWld(tap.x, tap.y); placePin(xToLon(mx), yToLat(my)); }
+  if (pts.size <= 1) tap = null;
+  pts.delete(e.pointerId); if (pts.size < 2) pinch0 = null; if (!pts.size) { swiping = false; interacting = false; cvOver.classList.remove('drag'); draw(); idle(); } };
 cvOver.addEventListener('pointerup', up2); cvOver.addEventListener('pointercancel', up2);
 cvOver.addEventListener('wheel', e => { e.preventDefault(); settle(); setZoom(V.z - e.deltaY * 0.002, e.offsetX, e.offsetY); }, { passive: false });
-cvOver.addEventListener('dblclick', e => setZoom(V.z + 1, e.offsetX, e.offsetY));
+cvOver.addEventListener('dblclick', e => { if (!AR.pinning) setZoom(V.z + 1, e.offsetX, e.offsetY); });
 
 function readout(px, py) {
   const [mx, my] = toWld(px, py), ws = res() / DPR;
@@ -928,5 +1261,5 @@ function idle() {
   V.mx = lonToX(lon); V.my = latToY(lat); V.z = m ? clamp(+m[3], 2, 21) : CFG.home.z;
   if (!m) { setTitle(CFG.home.title); titleLock = { mx: V.mx, my: V.my, z: V.z }; }
   new ResizeObserver(resize).observe($('#stage'));
-  ui(); resize(); idle();
+  ui(); resize(); idle(); refreshAreas();
 }

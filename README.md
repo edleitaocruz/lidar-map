@@ -3,9 +3,16 @@
 A personal viewer for high-resolution LiDAR terrain. Search a place and the title becomes its name.
 Switch between **bare earth** (terrain model, DTM) and **with trees** (surface model, DSM), swipe between
 them, shade the ground for archaeology (hillshade, multi-light, slope, local relief model, elevation,
-canopy height), lay it over a street map or satellite imagery, and orbit it in 3D.
+canopy height, sky-view factor, positive/negative openness, Red Relief Image Map), lay it over a street
+map or satellite imagery, and orbit it in 3D.
 
-Only what is on screen is loaded, at the detail the zoom needs, so large areas and phones both work.
+While you move around, the map uses the light 2 m data (and coarse global terrain outside Portugal).
+For full 50 cm detail, **drop a pin**: it shows the 1 km DGT square it falls in. **+** adds a ring of
+squares around it (3 × 3, then rounding off towards a circle: 9, 21, 37… squares), **−** removes one.
+Nothing downloads until you press **Load this area**. The panel shows how many sheets that costs and
+warns when the area is bigger than this device handles comfortably (estimated from the memory the
+browser reports, or a cautious guess where it reports none). Loaded areas are kept in a list to reopen
+or view in 3D.
 
 ## Run it on your own computer
 
@@ -27,7 +34,7 @@ sheets are kept in `data/`. To update later: `git pull`, then `node local.mjs` a
 
 | Where | Source | Detail | Bare earth / with trees |
 |---|---|---|---|
-| Portugal mainland | DGT national LiDAR 2024 (CC BY 4.0) | 50 cm (2 m when zoomed out) | both |
+| Portugal mainland | DGT national LiDAR 2024 (CC BY 4.0) | 2 m everywhere, 50 cm in areas you load | both |
 | Everywhere else | Terrain Tiles, Mapzen & AWS Open Data (SRTM and others) | about 30 m | one model only |
 
 Base layers: OpenStreetMap (map) and Esri World Imagery (satellite). Place-name labels over the relief are drawn by the page from OpenStreetMap
@@ -45,8 +52,9 @@ Check the setup at `/api/status`: it tries the login and a search at Conímbriga
 (never the credentials).
 
 DGT's portal refuses download requests from Node's own HTTP client (HTTP 500) but accepts the
-same request from `curl`, so downloads go through `curl` (built into macOS). The first visit to an area downloads the DGT sheets (1 km × 1 km each) one at a time; the panel shows
-progress. Sheets and generated tiles are kept in Netlify Blobs, so later visits are fast.
+same request from `curl`, so downloads go through `curl` (built into macOS). Sheets (1 km × 1 km) are
+downloaded one at a time: the 2 m sheets of the view first (they follow the view), then the 50 cm sheets of
+areas you load (they keep going wherever you look). Sheets and generated tiles are stored, so later visits are fast.
 
 ## How it works
 
@@ -54,10 +62,13 @@ progress. Sheets and generated tiles are kept in Netlify Blobs, so later visits 
   browser from raw elevation tiles, WebGL2 for 3D, Nominatim for place names.
 - `netlify/functions/` — the API:
   - `GET /api/sources?bbox=w,s,e,n` — which detailed sources cover the view, and whether they are usable
-  - `GET /api/prepare?src=&bbox=&z=` — the downloads a view needs (nearest first)
+  - `GET /api/prepare?src=&bbox=&z=` — the 2 m downloads a view needs (nearest first)
+  - `GET /api/area?src=&lon=&lat=&rings=` — the 1 km squares of a pinned area, each with its 50 cm sheets and whether they are stored
+  - `GET|POST|DELETE /api/areas` — the saved list of loaded areas
   - `POST /api/fetch?src=&coll=&num=` — download and store one sheet
   - `GET /api/tile/:src/:surf/:z/:x/:y` — 256 px Terrarium PNG (height = R·256 + G + B/256 − 32768);
-    `204` with `X-Tile-Status: missing|unsearched` while data is not downloaded yet
+    `204` with `X-Tile-Status: missing|unsearched` while data is not downloaded yet; from zoom 16, stored
+    50 cm sheets are used where loaded and 2 m elsewhere (`X-Tile-Partial` when only the 50 cm part is ready)
   - `GET /api/status` — DGT login check
 - `lib/` — GeoTIFF reader (strips/tiles, none/LZW/Deflate/ZSTD, predictors), PNG encoder, PT-TM06 and
   Web Mercator maths, DGT client, storage.
@@ -73,6 +84,7 @@ covers([w,s,e,n])  -> boolean            cheap coverage test
 status()           -> { ready, message }
 tile(surf, z, x, y) -> { status: 'ok', png } | { status: 'missing' | 'unsearched' | 'outside' }
 needsPrepare, prepare(bbox, z), fetch(unit)   only if files must be downloaded first
+area({ lon, lat, rings }), stored(units)      only for sources with downloadable detail squares
 ```
 
 then add it to `adapters/index.mjs`. Sources with a coverage service (WCS, COG) usually only need

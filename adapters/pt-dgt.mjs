@@ -15,7 +15,9 @@ const PT_BOX = [-9.6, 36.9, -6.15, 42.2];
 const MAX_SHEETS_PER_VIEW = 16;
 
 const coll = (surf, level) => `${surf === 'dsm' ? 'MDS' : 'MDT'}-${level}`;
-const levelForZoom = z => (z >= 16 ? '50cm' : '2m');
+const MAX_RINGS = 8;
+const sheetRect = m => [m.x0, m.y0 - m.h * m.ry, m.x0 + m.w * m.rx, m.y0];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const intersects = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 
 export default {
@@ -24,7 +26,7 @@ export default {
   attribution: '© DGT – Direção-Geral do Território, LiDAR 2024, CC BY 4.0',
   licence: 'CC BY 4.0',
   surfaces: ['dtm', 'dsm'],
-  resolution: '50 cm (2 m when zoomed out)',
+  resolution: '2 m everywhere, 50 cm in areas you load',
   minZoom: 14,
   maxZoom: 18,
   needsPrepare: true,
@@ -38,9 +40,10 @@ export default {
     return { ready: true };
   },
 
-  /** Lists the sheets covering a view, sorted nearest-first, with whether each is already stored. */
-  async prepare(bbox, z) {
-    const level = levelForZoom(z);
+  /** Lists the 2 m sheets covering a view, sorted nearest-first, with whether each is already stored.
+   *  The 50 cm sheets are only downloaded for areas the user loads (see area()). */
+  async prepare(bbox) {
+    const level = '2m';
     const center = [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2];
     const out = [];
     for (const surf of this.surfaces) {
@@ -99,66 +102,119 @@ export default {
     await Promise.all(writes);
     const meta = { w: t.w, h: t.h, x0: t.x0, y0: t.y0, rx: t.rx, ry: t.ry, nbx, nby, epsg: t.epsg, bytes: bytes.length, info: t.info };
     await sheets.setJSON(`${c}/${num}/meta`, meta);
+    if (c.endsWith('50cm')) {
+      try { const st = await getStoreFor('dgt'), cur = (await st.getJSON('stats-50cm')) || { n: 0, bytes: 0 }; await st.setJSON('stats-50cm', { n: cur.n + 1, bytes: cur.bytes + bytes.length }); } catch {}
+    }
     // Record the true sheet footprint for tile lookups.
     await addToIndex(c, num, [t.x0, t.y0 - t.h * t.ry, t.x0 + t.w * t.rx, t.y0]);
     return { cached: false, bytes: bytes.length, w: t.w, h: t.h };
   },
 
-  /** Renders one Web Mercator tile. Returns { status: 'ok', png } or { status: 'missing' | 'unsearched' }. */
+  /** The 1 km sheet squares around a point, out to `rings` rings, rounded towards a circle
+   *  (a cell is in when di² + dj² ≤ (rings + ½)²). Lists, per square, the 50 cm sheets DGT has
+   *  there and whether each is already stored. Searches DGT only for ground not listed before. */
+  async area({ lon, lat, rings }) {
+    const k = clamp(Math.round(Number(rings) || 0), 0, MAX_RINGS);
+    const [E, N] = toPT(lon, lat), ci = Math.floor(E / 1000), cj = Math.floor(N / 1000);
+    const rect = [(ci - k) * 1000 + 1, (cj - k) * 1000 + 1, (ci + k + 1) * 1000 - 1, (cj + k + 1) * 1000 - 1];
+    const sheets = await getStoreFor('sheets'), byCell = {};
+    for (const surf of this.surfaces) {
+      const c = coll(surf, '50cm');
+      let idx = await readIndex(c, rect);
+      if (!covered(idx.searched, rect)) {
+        // Search two rings wider than asked, so the next "+" usually needs no new search.
+        const m = 2000, bbox = ptRectToLonLat([rect[0] - m, rect[1] - m, rect[2] + m, rect[3] + m]);
+        let items;
+        try { items = await dgt.search(c, bbox); } catch (e) { await remember(e); throw e; }
+        const seen = new Set(); items = items.filter(it => !seen.has(it.num) && seen.add(it.num));
+        await indexSearch(c, bbox, items);
+        idx = await readIndex(c, rect);
+      }
+      for (const [num, r] of Object.entries(idx.sheets)) {
+        const key = `${Math.floor((r[0] + r[2]) / 2000)}_${Math.floor((r[1] + r[3]) / 2000)}`;
+        (byCell[key] ||= {})[surf] = { coll: c, num };
+      }
+    }
+    const cells = [];
+    for (let dj = k; dj >= -k; dj--) for (let di = -k; di <= k; di++) {
+      if (di * di + dj * dj > (k + 0.5) ** 2) continue;
+      const i = ci + di, j = cj + dj, e = byCell[`${i}_${j}`] || {}, units = [];
+      for (const surf of this.surfaces) if (e[surf]) units.push({ surf, ...e[surf], stored: !!(await sheets.getJSON(`${e[surf].coll}/${e[surf].num}/meta`)) });
+      const ring = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([a, b]) => fromPT(a * 1000, b * 1000).map(v => +v.toFixed(6)));
+      cells.push({ di, dj, ring, units });
+    }
+    const st = await (await getStoreFor('dgt')).getJSON('stats-50cm');
+    return { rings: k, maxRings: MAX_RINGS, cells, mbPerSheet: st && st.n ? Math.round(st.bytes / st.n / 1e5) / 10 : 10, measured: !!(st && st.n) };
+  },
+
+  /** Whether each sheet is stored, for a list of { coll, num }. */
+  async stored(units) {
+    const sheets = await getStoreFor('sheets');
+    return Promise.all(units.map(async u => !!(await sheets.getJSON(`${u.coll}/${u.num}/meta`))));
+  },
+
+  /** Renders one Web Mercator tile from the stored 50 cm sheets (from zoom 16, where loaded) and the
+   *  2 m sheets everywhere else. Returns { status: 'ok', png, partial? } or { status: 'missing' | 'unsearched' }.
+   *  partial means stored 50 cm data was drawn but the 2 m data around it is not ready yet. */
   async tile(surf, z, x, y) {
     if (z < this.minZoom) return { status: 'outside' };
-    const tiles = await getStoreFor('tiles'), key = `${surf}/${z}/${x}/${y}`;
-    const hit = await tiles.getBytes(key);
-    if (hit) return { status: 'ok', png: hit };
-    const c = coll(surf, levelForZoom(Math.min(z, this.maxZoom)));
-    const rect = bboxToPT(tileBounds(z, x, y));
-    const idx = await readIndex(c, rect);
-    if (!covered(idx.searched, rect)) return { status: 'unsearched' };
-    const needed = Object.entries(idx.sheets).filter(([, r]) => intersects(r, rect));
-    const sheets = await getStoreFor('sheets'), metas = {};
-    for (const [num] of needed) { const m = await sheets.getJSON(`${c}/${num}/meta`); if (!m) return { status: 'missing', missing: [num] }; metas[num] = m; }
-    const blocks = new Map();
-    const block = async (num, bx, by) => {
-      const k = `${num}/${bx}_${by}`;
-      if (!blocks.has(k)) { const b = await sheets.getBytes(`${c}/${num}/b${bx}_${by}`); blocks.set(k, b ? new Float32Array(zlib.inflateSync(b).buffer.slice(0)) : null); }
-      return blocks.get(k);
-    };
-    // Pre-load every block the tile touches.
-    for (const [num, m] of Object.entries(metas)) {
-      const c0 = Math.max(0, Math.floor((rect[0] - m.x0) / m.rx / BLOCK)), c1 = Math.min(m.nbx - 1, Math.floor((rect[2] - m.x0) / m.rx / BLOCK));
-      const r0 = Math.max(0, Math.floor((m.y0 - rect[3]) / m.ry / BLOCK)), r1 = Math.min(m.nby - 1, Math.floor((m.y0 - rect[1]) / m.ry / BLOCK));
-      const jobs = []; for (let by = r0; by <= r1; by++) for (let bx = c0; bx <= c1; bx++) jobs.push(block(num, bx, by));
+    const rect = bboxToPT(tileBounds(z, x, y)), sheets = await getStoreFor('sheets');
+    const list = [], cF = coll(surf, '50cm');
+    if (z >= 16) {
+      const idx = await readIndex(cF, rect);
+      for (const [num, r] of Object.entries(idx.sheets)) if (intersects(r, rect)) { const m = await sheets.getJSON(`${cF}/${num}/meta`); if (m) list.push({ c: cF, num, m }); }
+    }
+    let need = null;
+    if (!covered(list.map(s => sheetRect(s.m)), rect)) {
+      const c2 = coll(surf, '2m'), idx = await readIndex(c2, rect);
+      if (!covered(idx.searched, rect)) need = 'unsearched';
+      else for (const [num, r] of Object.entries(idx.sheets)) {
+        if (!intersects(r, rect)) continue;
+        const m = await sheets.getJSON(`${c2}/${num}/meta`);
+        if (m) list.push({ c: c2, num, m }); else need = 'missing';
+      }
+      if (need && !list.length) return { status: need };
+    }
+    const fine = list.filter(s => s.c === cF).map(s => s.num).sort();
+    const tiles = await getStoreFor('tiles'), key = `${surf}/${z}/${x}/${y}${fine.length ? '~' + fine.join('.') : ''}`;
+    if (!need) { const hit = await tiles.getBytes(key); if (hit) return { status: 'ok', png: hit }; }
+    // Pre-load every block the tile touches (plus a pixel around it, for smooth sheet joins).
+    const blocks = new Map(), bk = (s, bx, by) => `${s.c}/${s.num}/${bx}_${by}`;
+    for (const s of list) {
+      const m = s.m, pad = 2 * m.rx;
+      const c0 = Math.max(0, Math.floor((rect[0] - pad - m.x0) / m.rx / BLOCK)), c1 = Math.min(m.nbx - 1, Math.floor((rect[2] + pad - m.x0) / m.rx / BLOCK));
+      const r0 = Math.max(0, Math.floor((m.y0 - rect[3] - pad) / m.ry / BLOCK)), r1 = Math.min(m.nby - 1, Math.floor((m.y0 - rect[1] + pad) / m.ry / BLOCK));
+      const jobs = [];
+      for (let by = r0; by <= r1; by++) for (let bx = c0; bx <= c1; bx++) jobs.push(sheets.getBytes(`${s.c}/${s.num}/b${bx}_${by}`).then(b => blocks.set(bk(s, bx, by), b ? new Float32Array(zlib.inflateSync(b).buffer.slice(0)) : null)));
       await Promise.all(jobs);
     }
-    const list = Object.entries(metas);
-    const val = (E, N) => {
-      for (const [num, m] of list) {
-        const col = (E - m.x0) / m.rx, row = (m.y0 - N) / m.ry;
-        if (col < 0 || row < 0 || col >= m.w || row >= m.h) continue;
-        const ci = Math.floor(col), ri = Math.floor(row), b = blocks.get(`${num}/${Math.floor(ci / BLOCK)}_${Math.floor(ri / BLOCK)}`);
-        if (!b) return NaN;
-        const bw = Math.min(BLOCK, m.w - Math.floor(ci / BLOCK) * BLOCK);
-        return b[(ri % BLOCK) * bw + (ci % BLOCK)];
-      }
-      return NaN;
+    const at = (s, ci, ri) => {
+      const bx = Math.floor(ci / BLOCK), by = Math.floor(ri / BLOCK), b = blocks.get(bk(s, bx, by));
+      if (!b) return NaN;
+      return b[(ri - by * BLOCK) * Math.min(BLOCK, s.m.w - bx * BLOCK) + (ci - bx * BLOCK)];
     };
-    // Bilinear sampling at pixel centres, in sheet pixel space.
+    const find = (E, N) => {
+      for (const s of list) { const col = (E - s.m.x0) / s.m.rx, row = (s.m.y0 - N) / s.m.ry; if (col >= 0 && row >= 0 && col < s.m.w && row < s.m.h) return [s, col, row]; }
+      return null;
+    };
+    // A pixel of sheet s, reaching into a neighbouring sheet of the same resolution past its edge.
+    const px = (s, ci, ri) => {
+      if (ci >= 0 && ri >= 0 && ci < s.m.w && ri < s.m.h) return at(s, ci, ri);
+      const f = find(s.m.x0 + (ci + 0.5) * s.m.rx, s.m.y0 - (ri + 0.5) * s.m.ry);
+      return f && f[0].m.rx === s.m.rx ? at(f[0], Math.floor(f[1]), Math.floor(f[2])) : NaN;
+    };
     const out = new Float32Array(256 * 256);
-    const res = metas[list[0]?.[0]]?.rx || 1;
-    for (let py = 0; py < 256; py++) for (let px = 0; px < 256; px++) {
-      const [lon, lat] = tileToLonLat(z, x + (px + 0.5) / 256, y + (py + 0.5) / 256), [E, N] = toPT(lon, lat);
-      const fx = E / res - 0.5, fy = N / res + 0.5, ix = Math.floor(fx), iy = Math.ceil(fy), tx = fx - ix, ty = iy - fy;
-      const a = val((ix + 0.5) * res, (iy - 0.5) * res), b = val((ix + 1.5) * res, (iy - 0.5) * res);
-      const c2 = val((ix + 0.5) * res, (iy - 1.5) * res), d = val((ix + 1.5) * res, (iy - 1.5) * res);
-      let v;
-      if (a === a && b === b && c2 === c2 && d === d) v = (a * (1 - tx) + b * tx) * (1 - ty) + (c2 * (1 - tx) + d * tx) * ty;
-      else v = val(E, N);
-      out[py * 256 + px] = v;
+    for (let py = 0; py < 256; py++) for (let qx = 0; qx < 256; qx++) {
+      const [lon, lat] = tileToLonLat(z, x + (qx + 0.5) / 256, y + (py + 0.5) / 256), [E, N] = toPT(lon, lat), f = find(E, N);
+      if (!f) { out[py * 256 + qx] = NaN; continue; }
+      const [s, col, row] = f, fx = col - 0.5, fy = row - 0.5, i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j;
+      const a = px(s, i, j), b = px(s, i + 1, j), c2 = px(s, i, j + 1), d = px(s, i + 1, j + 1);
+      out[py * 256 + qx] = a === a && b === b && c2 === c2 && d === d ? (a * (1 - u) + b * u) * (1 - v) + (c2 * (1 - u) + d * u) * v : at(s, Math.floor(col), Math.floor(row));
     }
     const png = terrariumPNG(out);
     // Only keep tiles built from complete data, so a failed block read never becomes a permanent hole.
-    if (![...blocks.values()].some(b => b === null)) await tiles.setBytes(key, png);
-    return { status: 'ok', png };
+    if (!need && ![...blocks.values()].some(b => b === null)) await tiles.setBytes(key, png);
+    return need ? { status: 'ok', png, partial: need } : { status: 'ok', png };
   },
 
   diagnose: () => dgt.diagnose(),
@@ -212,6 +268,11 @@ function covered(rects, r) {
     if (!rects.some(q => x >= q[0] && x <= q[2] && y >= q[1] && y <= q[3])) return false;
   }
   return true;
+}
+
+function ptRectToLonLat(r) {
+  const pts = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]], [(r[0] + r[2]) / 2, r[1]], [(r[0] + r[2]) / 2, r[3]]].map(([x, y]) => fromPT(x, y));
+  return [Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))];
 }
 
 async function remember(e) {

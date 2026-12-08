@@ -20,6 +20,32 @@
   </form>
   <ul class="results" id="results" hidden></ul>
 
+  <div class="sec" id="areaSec">
+    <h2>Detailed area <small>50 cm</small></h2>
+    <div id="areaOff" class="hint"></div>
+    <div id="areaNone">
+      <button id="pinBtn" class="wide">Drop a pin</button>
+      <p class="hint" id="pinHint">Tap the map where you want the 50 cm detail. You see its 1 km square before anything downloads.</p>
+    </div>
+    <div id="areaPin" hidden>
+      <div class="rings">
+        <button id="ringLess" aria-label="Remove the outer ring">−</button>
+        <div><b id="ringTxt"></b><small id="ringSub"></small></div>
+        <button id="ringMore" aria-label="Add a ring of squares">+</button>
+      </div>
+      <p class="cost" id="areaCost"></p>
+      <div class="row">
+        <button id="areaLoad" class="primary">Load this area</button>
+        <button id="areaMove">Move pin</button>
+        <button id="areaClear">Remove</button>
+      </div>
+      <div class="dl" id="areaDl" hidden><span id="areaDlText"></span><i><b id="areaDlBar"></b></i></div>
+    </div>
+    <h3 id="savedH" hidden>Saved areas</h3>
+    <ul class="areas" id="areaList"></ul>
+    <p class="hint" id="budgetHint"></p>
+  </div>
+
   <div class="sec">
     <h2>Surface</h2>
     <div class="seg three" role="group" aria-label="Surface">
@@ -55,11 +81,19 @@
       <button data-m="lrm" aria-pressed="false">Local relief</button>
       <button data-m="elev" aria-pressed="false">Elevation</button>
       <button data-m="chm" aria-pressed="false" id="chmBtn">Canopy height</button>
+      <button data-m="svf" aria-pressed="false">Sky-view</button>
+      <button data-m="open" aria-pressed="false">Openness</button>
+      <button data-m="rrim" aria-pressed="false">Red relief</button>
     </div>
     <p class="hint" id="modeHint"></p>
     <div class="rng" data-for="hs elev lrm"><span>Light direction</span><output id="azO"></output><input id="az" type="range" min="0" max="359" value="315"></div>
     <div class="rng" data-for="hs elev lrm"><span>Sun height</span><output id="altO"></output><input id="alt" type="range" min="5" max="75" value="30"></div>
-    <div class="rng" data-for="hs multi slope elev lrm chm"><span>Vertical exaggeration</span><output id="exO"></output><input id="ex" type="range" min="1" max="10" step="0.5" value="2"></div>
+    <div class="seg two small" role="group" aria-label="Openness" data-for="open">
+      <button id="opPos" aria-pressed="true">Positive<small>banks, walls, mounds</small></button>
+      <button id="opNeg" aria-pressed="false">Negative<small>ditches, pits, hollows</small></button>
+    </div>
+    <div class="rng" data-for="svf open rrim"><span>Search radius</span><output id="hrO"></output><input id="hr" type="range" min="2" max="60" value="10"></div>
+    <div class="rng" data-for="hs multi slope elev lrm chm svf open rrim"><span>Vertical exaggeration</span><output id="exO"></output><input id="ex" type="range" min="1" max="10" step="0.5" value="2"></div>
     <div class="rng" data-for="lrm"><span>Smoothing radius</span><output id="rO"></output><input id="r" type="range" min="2" max="40" value="12"></div>
     <div class="rng" data-for="lrm"><span>Relief range</span><output id="rgO"></output><input id="rg" type="range" min="0.1" max="2" step="0.05" value="0.5"></div>
   </div>
@@ -80,12 +114,14 @@
   <div class="ov tools">
     <button id="zin" aria-label="Zoom in">+</button>
     <button id="zout" aria-label="Zoom out">−</button>
+    <button id="pinTool" class="txt" aria-label="Drop a pin for a 50 cm area" aria-pressed="false">PIN</button>
     <button id="home" class="txt" aria-label="Reset view">HOME</button>
   </div>
   <div class="ov read" id="read">Move over the map</div>
   <div class="ov scale" id="scale"><span></span><i></i></div>
   <div class="ov attrib" id="attrib"></div>
   <div class="ov busy" id="busy" hidden></div>
+  <div class="ov pinning" id="pinning" hidden>Tap the map to drop the pin · <button id="pinCancel">Cancel</button></div>
 </main>
 </div>
 <script src="app.js" type="module"></script>
