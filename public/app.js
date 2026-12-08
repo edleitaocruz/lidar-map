@@ -92,8 +92,9 @@ async function loadTile(k, url) {
     // Partial: the loaded 50 cm data is drawn, but the 2 m data around it is still to come.
     const partial = res.headers.get('X-Tile-Partial');
     const z = await decodeTerrarium(await res.blob());
+    const same = keepOld && old.z.length === z.length && old.z.every((v, i) => v === z[i] || (v !== v && z[i] !== z[i]));
     tiles.set(k, { st: 'ok', z, partial: !!partial, t: performance.now() });
-    if (partial === 'unsearched') schedulePrepare(true);
+    if (same) return;            // refreshed but unchanged: nothing to redraw or rebuild
     tileEpoch++; tileArrived();
   } catch { if (!keepOld) tiles.set(k, { st: 'error', t: performance.now() }); }
   trimCache();
@@ -134,7 +135,12 @@ function trimCache() {
 let arriveT = 0;
 let loading = false, lastArrDraw = 0;
 function tileArrived() {
-  if (S.d3) { clearTimeout(arriveT); arriveT = setTimeout(() => G3.rebuild(true), 700); return; }
+  if (S.d3) {
+    // New data in 3D: refresh quietly, at most every 15 s, so a loading area doesn't keep rebuilding the model.
+    clearTimeout(arriveT);
+    const wait = Math.max(1500, 15000 - (performance.now() - G3.lastBuilt()));
+    arriveT = setTimeout(() => G3.rebuild(true, true), wait); return;
+  }
   // While tiles stream in, redraw at most ~3 times a second and at lower resolution, then once in full.
   loading = true; clearTimeout(arriveT);
   arriveT = setTimeout(() => { loading = false; draw(); }, 450);
@@ -627,12 +633,14 @@ const G3 = (() => {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
   function home() { cam.yaw = 0.35; cam.pitch = 0.62; cam.dist = reg.size * 1.15; cam.tx = 0; cam.tz = 0; cam.ty = reg.mid; }
-  async function rebuild(keepCam) {
-    if (!S.d3 || !gl || building) return;
-    building = true; busy(true, 'Building 3D view…'); await new Promise(r => setTimeout(r, 20));
-    try { buildMesh(); buildTex(); if (!keepCam) home(); else cam.ty = reg.mid; }
+  let built = 0, builds = 0;
+  async function rebuild(keepCam, quiet) {
+    if (!S.d3 || !gl) return;
+    if (building) { if (quiet) tileArrived(); return; }
+    building = true; if (!quiet) busy(true, 'Building 3D view…'); await new Promise(r => setTimeout(r, 20));
+    try { buildMesh(); buildTex(); builds++; if (!keepCam) home(); else cam.ty = reg.mid; }
     catch (e) { console.error(e); }
-    finally { building = false; busy(false); }
+    finally { building = false; built = performance.now(); if (!quiet) busy(false); }
     draw();
   }
   async function enter() {
@@ -644,7 +652,7 @@ const G3 = (() => {
       const b = boxOf(a.polys.flat()), m = Math.max(b[2] - b[0], b[3] - b[1]) * 0.01;
       reg = { wx0: b[0] - m, wy0: b[3] + m, ww: b[2] - b[0] + 2 * m, wh: b[3] - b[1] + 2 * m, polys: a.polys, name: a.name };
     } else { const r = res(); reg = { wx0: V.mx - W / 2 * r, wy0: V.my + H / 2 * r, ww: W * r, wh: H * r }; }
-    resize(); await rebuild(false); return true;
+    resize(); await rebuild(false); schedulePrepare(true); return true;
   }
   function resize() { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -682,7 +690,7 @@ const G3 = (() => {
   const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
   c.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clampD(cam.dist * Math.exp(e.deltaY * 0.0012)); draw(); }, { passive: false });
-  return { enter, rebuild, render, resize, region: () => reg, zoom: f => { cam.dist = clampD(cam.dist * f); draw(); }, home: () => { home(); draw(); } };
+  return { enter, rebuild, render, resize, region: () => reg, lastBuilt: () => built, builds: () => builds, zoom: f => { cam.dist = clampD(cam.dist * f); draw(); }, home: () => { home(); draw(); } };
 })();
 
 /* ---------- detailed sources: discovery, downloads ---------- */
@@ -695,6 +703,8 @@ const inFlight = new Set();
 const unitKey = u => `${u.coll}/${u.num}`;
 
 function viewBbox() {
+  const g = S.d3 && G3.region();
+  if (g) return [xToLon(g.wx0), yToLat(g.wy0 - g.wh), xToLon(g.wx0 + g.ww), yToLat(g.wy0)];
   const r = res(), w = xToLon(V.mx - W / 2 * r), e = xToLon(V.mx + W / 2 * r), n = yToLat(V.my + H / 2 * r), s = yToLat(V.my - H / 2 * r);
   return [w, s, e, n];
 }
@@ -762,18 +772,19 @@ function runFetches() {
       .finally(() => {
         fetching--; inFlight.delete(unitKey(u)); current = null;
         if (u.area) areaSheetDone(u, ok);
-        else { viewDone = Math.min(viewDone + 1, viewTotal); retryPending(); }
+        else { viewDone = Math.min(viewDone + 1, viewTotal); retryPending(ok); }
         if (!viewQ.length && !(current && !current.area)) viewDone = viewTotal = 0;
         ui(); draw(); runFetches();
       });
   }
 }
 
-function retryPending() {
+/** Asks again for tiles that were not ready. Partly-ready tiles are only asked again when a new sheet arrived. */
+function retryPending(newData = false) {
   let n = 0;
   for (const [k, t] of tiles) {
     if (t.st === 'pending' || t.st === 'error') { tiles.delete(k); n++; }
-    else if (t.partial && !t.stale) { t.stale = true; n++; }
+    else if (newData && t.partial && !t.stale) { t.stale = true; n++; }
   }
   if (n) { S.d3 ? tileArrived() : draw(); }
 }
@@ -1300,6 +1311,8 @@ function idle() {
     try { history.replaceState(null, '', `${location.pathname}${location.search}#${yToLat(V.my).toFixed(5)},${xToLon(V.mx).toFixed(5)},${V.z.toFixed(2)}`); } catch {}
   }, 450);
 }
+
+window.__lidar = { G3 };   // for tests
 
 /* ---------- start ---------- */
 {
