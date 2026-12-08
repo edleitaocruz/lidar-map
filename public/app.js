@@ -14,8 +14,10 @@ const CFG = {
     map: { url: qs.get('mapurl') || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', max: 19, attr: '© OpenStreetMap contributors' },
     sat: { url: qs.get('saturl') || 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', max: 19, attr: 'Imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community' },
   },
+  labels: { url: qs.get('labelsurl') || 'https://a.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}@2x.png', max: 20, attr: 'Place names © CARTO, © OpenStreetMap contributors' },
   home: { lat: 40.0996, lon: -8.4917, z: 17, title: 'Conímbriga' },
   geocoder: qs.get('geocoder') || 'https://nominatim.openstreetmap.org',
+  photon: qs.get('photon') || 'https://photon.komoot.io',
 };
 
 /* ---------- projection ---------- */
@@ -26,7 +28,7 @@ const yToLat = y => (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) / D2R;
 const resAt = z => WORLD / (256 * 2 ** z);
 
 /* ---------- state ---------- */
-const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 2, r: 12, rg: 0.5, base: 'none', op: 1, d3: false, swX: 0.5 };
+const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 2, r: 12, rg: 0.5, base: 'none', op: 1, d3: false, swX: 0.5, labels: true };
 const V = { mx: 0, my: 0, z: 17 };
 let W = 0, H = 0, DPR = 1, interacting = false;
 let detail = null;            // the detailed source covering this view, from /api/sources
@@ -304,10 +306,8 @@ function baseTile(url) {
 }
 const baseUrl = (b, z, x, y) => b.url.replace('{z}', z).replace('{x}', x).replace('{y}', y);
 
-/** Draws the basemap for a box into ctx (cw×ch pixels). */
-function drawBase(ctx, cw, ch, wx0, wy0, ws) {
-  ctx.clearRect(0, 0, cw, ch);
-  const b = CFG.bases[S.base]; if (!b) return;
+/** Draws one tiled layer for a box into ctx (cw×ch pixels, ws metres per pixel). */
+function drawTiles(ctx, cw, ch, wx0, wy0, ws, b) {
   const k = clamp(Math.round(Math.log2(WORLD / (256 * ws))), 0, b.max), n = 2 ** k, tw = WORLD / n;
   const tx0 = Math.floor((wx0 + HALF) / tw), tx1 = Math.floor((wx0 + cw * ws + HALF) / tw);
   const ty0 = Math.floor((HALF - wy0) / tw), ty1 = Math.floor((HALF - (wy0 - ch * ws)) / tw);
@@ -319,10 +319,15 @@ function drawBase(ctx, cw, ch, wx0, wy0, ws) {
     for (let up = 1; up <= 4 && k - up >= 0; up++) {
       const p = imgs.get(baseUrl(b, k - up, wx >> up, ty >> up));
       if (!p || !p.ok) continue;
-      const sc = 256 >> up, sx = (wx - ((wx >> up) << up)) * sc, sy = (ty - ((ty >> up) << up)) * sc;
+      const sc = (p.img.naturalWidth || 256) >> up, sx = (wx - ((wx >> up) << up)) * sc, sy = (ty - ((ty >> up) << up)) * sc;
       ctx.drawImage(p.img, sx, sy, sc, sc, x, y, size + 0.5, size + 0.5); break;
     }
   }
+}
+/** Draws the basemap for a box into ctx (cw×ch pixels). */
+function drawBase(ctx, cw, ch, wx0, wy0, ws) {
+  ctx.clearRect(0, 0, cw, ch);
+  const b = CFG.bases[S.base]; if (b) drawTiles(ctx, cw, ch, wx0, wy0, ws, b);
 }
 
 /* ---------- 2D drawing ---------- */
@@ -350,6 +355,8 @@ function paint() {
 
 function paintOver() {
   cOver.setTransform(DPR, 0, 0, DPR, 0, 0); cOver.clearRect(0, 0, W, H);
+  // Village and place names over the relief, so small localities can be found by eye.
+  if (S.labels && S.base !== 'map') { const r = res(); drawTiles(cOver, W, H, V.mx - W / 2 * r, V.my + H / 2 * r, r, CFG.labels); }
   const p = plan();
   if (p.right) {
     const x = S.swX * W;
@@ -437,6 +444,7 @@ const G3 = (() => {
     const img = rx.createImageData(tw, th); renderRelief(img.data, tw, th, wx0, wy0, ws, null); rx.putImageData(img, 0, 0);
     drawBase(cx, tw, th, wx0, wy0, ws);
     cx.globalAlpha = S.base === 'none' ? 1 : S.op; cx.drawImage(rel, 0, 0); cx.globalAlpha = 1;
+    if (S.labels && S.base !== 'map') drawTiles(cx, tw, th, wx0, wy0, ws, CFG.labels);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv); }
     catch { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, rel); }
@@ -607,28 +615,74 @@ async function updateTitle() {
 }
 function setTitle(t) { $('#title').textContent = t; document.title = `${t} · LIDAR map`; }
 
-$('#search').addEventListener('submit', async e => {
+/* Place search: Photon (fuzzy, as-you-type, biased to the area on screen) plus Nominatim, merged. */
+const KIND = { village: 'village', hamlet: 'hamlet', town: 'town', city: 'city', locality: 'locality', isolated_dwelling: 'farmstead', suburb: 'district', neighbourhood: 'neighbourhood', peak: 'peak', hill: 'hill', valley: 'valley', ridge: 'ridge', water: 'water', river: 'river', stream: 'stream', archaeological_site: 'archaeological site', ruins: 'ruins', castle: 'castle', municipality: 'municipality', administrative: 'area', county: 'county', state: 'region' };
+async function photonSearch(q, limit = 8) {
+  const lat = yToLat(V.my).toFixed(4), lon = xToLon(V.mx).toFixed(4);
+  const r = await fetch(`${CFG.photon}/api/?q=${encodeURIComponent(q)}&limit=${limit}&lat=${lat}&lon=${lon}&location_bias_scale=0.2&zoom=${Math.round(clamp(V.z - 4, 6, 14))}`);
+  if (!r.ok) throw new Error('photon ' + r.status);
+  return ((await r.json()).features || []).map(f => {
+    const p = f.properties || {}, [lon2, lat2] = f.geometry.coordinates, ex = p.extent;
+    const where = [p.district, p.city, p.county, p.state, p.country].filter((v, i, a) => v && v !== p.name && a.indexOf(v) === i);
+    return { name: p.name || p.street || '', detail: where.slice(0, 3).join(', '), kind: KIND[p.osm_value] || (p.osm_value || '').replace(/_/g, ' '), lat: lat2, lon: lon2,
+      bbox: ex ? [ex[3], ex[1], ex[0], ex[2]] : null, region: p.county || p.city || p.state || '' };
+  }).filter(x => x.name);
+}
+async function nominatimSearch(q) {
+  const rs = await geoFetch(`${CFG.geocoder}/search?format=jsonv2&addressdetails=1&limit=8&q=${encodeURIComponent(q)}&accept-language=${encodeURIComponent(navigator.language || 'en')}`);
+  return rs.map(r => {
+    const parts = (r.display_name || '').split(', ');
+    return { name: r.name || parts[0], detail: parts.slice(1, 4).join(', '), kind: KIND[r.type] || (r.type || '').replace(/_/g, ' '), lat: +r.lat, lon: +r.lon,
+      bbox: r.boundingbox ? r.boundingbox.map(Number) : null, region: placeName(r).split(', ')[1] || '' };
+  });
+}
+function mergePlaces(lists) {
+  const out = [];
+  for (const list of lists) for (const p of list) if (!out.some(o => o.name.toLowerCase() === p.name.toLowerCase() && Math.abs(o.lat - p.lat) < 0.02 && Math.abs(o.lon - p.lon) < 0.02)) out.push(p);
+  return out.slice(0, 10);
+}
+let found = [], searchSeq = 0;
+function showPlaces(list, note) {
+  const el = $('#results'); el.hidden = false; found = list;
+  if (!list.length) { el.innerHTML = `<li><button disabled>${esc(note || 'No places found')}</button></li>`; return; }
+  el.innerHTML = list.map((p, i) => `<li><button data-i="${i}"><b>${esc(p.name)}</b>${p.kind ? ` <span class="kind">${esc(p.kind)}</span>` : ''}<small>${esc(p.detail)}</small></button></li>`).join('');
+  el.querySelectorAll('button[data-i]').forEach(b => b.onclick = () => { goTo(found[+b.dataset.i]); el.hidden = true; });
+}
+async function runSearch(q, full) {
+  const seq = ++searchSeq;
+  if (full) showPlaces([], 'Searching…');
+  const jobs = [photonSearch(q).catch(() => [])];
+  if (full) jobs.push(nominatimSearch(q).catch(() => []));
+  const lists = await Promise.all(jobs);
+  if (seq !== searchSeq) return;
+  const merged = mergePlaces(lists);
+  if (merged.length || full) showPlaces(merged, 'No places found. Try a nearby town or another spelling.');
+}
+let typeT = 0;
+$('#q').addEventListener('input', () => {
+  clearTimeout(typeT);
+  const q = $('#q').value.trim();
+  if (q.length < 3) { $('#results').hidden = true; return; }
+  typeT = setTimeout(() => runSearch(q, false), 300);
+});
+$('#q').addEventListener('keydown', e => { if (e.key === 'ArrowDown') { const b = $('#results button[data-i]'); if (b) { e.preventDefault(); b.focus(); } } if (e.key === 'Escape') $('#results').hidden = true; });
+$('#results').addEventListener('keydown', e => {
+  const items = [...$('#results').querySelectorAll('button[data-i]')], i = items.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' && i < items.length - 1) { e.preventDefault(); items[i + 1].focus(); }
+  if (e.key === 'ArrowUp') { e.preventDefault(); (i > 0 ? items[i - 1] : $('#q')).focus(); }
+});
+$('#search').addEventListener('submit', e => {
   e.preventDefault();
-  const q = $('#q').value.trim(); if (!q) return;
-  const list = $('#results'); list.hidden = false; list.innerHTML = '<li><button disabled>Searching…</button></li>';
-  try {
-    const rs = await geoFetch(`${CFG.geocoder}/search?format=jsonv2&addressdetails=1&limit=6&q=${encodeURIComponent(q)}&accept-language=${encodeURIComponent(navigator.language || 'en')}`);
-    if (!rs.length) { list.innerHTML = '<li><button disabled>No places found</button></li>'; return; }
-    list.innerHTML = rs.map((r, i) => `<li><button data-i="${i}">${esc(r.display_name)}</button></li>`).join('');
-    list.querySelectorAll('button[data-i]').forEach(b => b.onclick = () => { goTo(rs[+b.dataset.i]); list.hidden = true; });
-  } catch { list.innerHTML = '<li><button disabled>Search is unavailable right now</button></li>'; }
+  const q = $('#q').value.trim(); if (q) { clearTimeout(typeT); runSearch(q, true); }
 });
 function goTo(r) {
-  const lat = +r.lat, lon = +r.lon;
-  V.mx = lonToX(lon); V.my = latToY(lat);
-  if (r.boundingbox) {
-    const [s, n, w, e] = r.boundingbox.map(Number), span = Math.max((lonToX(e) - lonToX(w)) / W, (latToY(n) - latToY(s)) / H) * 1.2;
-    V.z = clamp(Math.log2(WORLD / (256 * Math.max(span, 0.1))), 3, 18);
-  } else V.z = 16;
+  V.mx = lonToX(r.lon); V.my = latToY(r.lat);
+  if (r.bbox && r.bbox[1] - r.bbox[0] > 0.004) {
+    const [s, n, w, e] = r.bbox, span = Math.max((lonToX(e) - lonToX(w)) / W, (latToY(n) - latToY(s)) / H) * 1.2;
+    V.z = clamp(Math.log2(WORLD / (256 * Math.max(span, 0.1))), 3, 17);
+  } else V.z = /village|hamlet|farmstead|locality|peak|ruins|site/.test(r.kind) ? 16 : 15;
   marker = { mx: V.mx, my: V.my };
-  const name = r.name || (r.display_name || '').split(',')[0];
-  const region = placeName(r).split(', ')[1];
-  setTitle(region && region !== name ? `${name}, ${region}` : name);
+  setTitle(r.region && r.region !== r.name ? `${r.name}, ${r.region}` : r.name);
   titleLock = { mx: V.mx, my: V.my, z: V.z };
   if (S.d3) { S.d3 = false; ui(); }
   draw(); idle();
@@ -679,7 +733,8 @@ function ui() {
   if (fetchTotal) { $('#dlText').textContent = `Downloading LiDAR sheets: ${fetchDone} of ${fetchTotal}. The first visit to an area is slow; it is stored after that.`; $('#dlBar').style.width = (fetchDone / fetchTotal * 100) + '%'; }
   const lbl = p.mode === 'chm' ? 'Canopy height' : p.right ? 'Swipe: bare earth | with trees' : p.main === 'g' ? 'Global terrain ≈30 m' : p.main === 'dsm' ? 'With trees' : 'Bare earth';
   $('#badge').innerHTML = `<b>${esc(lbl)}</b> · ${esc(document.querySelector(`#modes [data-m=${p.mode}]`).textContent)}${S.d3 ? ' · 3D' : ''}`;
-  const attr = [CFG.bases[S.base]?.attr, detailUsable() ? detail.attribution : null, CFG.global.attribution].filter(Boolean);
+  const attr = [CFG.bases[S.base]?.attr, S.labels && S.base !== 'map' ? CFG.labels.attr : null, detailUsable() ? detail.attribution : null, CFG.global.attribution].filter(Boolean);
+  $('#labels').checked = S.labels;
   $('#attrib').textContent = attr.join(' · ');
   $('#gl').hidden = !S.d3; for (const c of [cvBase, cvRelief, cvOver]) c.hidden = S.d3; $('#read').hidden = S.d3; $('#scale').hidden = S.d3;
 }
@@ -691,6 +746,7 @@ $('#d2').onclick = () => { if (!S.d3) return; S.d3 = false; ui(); draw(); };
 $('#d3').onclick = async () => { if (S.d3) return; if (S.surf === 'sw') S.surf = 'dtm'; S.d3 = true; ui(); if (!(await G3.enter())) { S.d3 = false; ui(); draw(); } };
 document.querySelectorAll('[data-base]').forEach(b => b.onclick = () => { const was = S.base; S.base = b.dataset.base; if (was === 'none' && S.base !== 'none' && S.op === 1) S.op = 0.6; if (S.base === 'none') S.op = 1; after(); });
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => { S.mode = b.dataset.m; after(); });
+$('#labels').onchange = e => { S.labels = e.target.checked; after(); };
 for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op']) {
   const el = $('#' + id);
   el.oninput = () => { S[id] = +el.value; ui(); if (!S.d3) { if (id === 'op') cvRelief.style.opacity = S.op; else draw(); } };

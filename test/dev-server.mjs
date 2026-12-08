@@ -25,13 +25,13 @@ for (const f of fs.readdirSync(path.join(root, 'netlify/functions'))) {
   routes.push({ re, handler: mod.default });
 }
 
-function rgbPNG(w, h, fn) {
-  const raw = Buffer.alloc((w * 3 + 1) * h);
-  for (let r = 0; r < h; r++) { raw[r * (w * 3 + 1)] = 0; for (let c = 0; c < w; c++) { const [R, G, B] = fn(c, r); raw.set([R, G, B], r * (w * 3 + 1) + 1 + c * 3); } }
+function rgbPNG(w, h, fn, alpha = false) {
+  const ch = alpha ? 4 : 3, raw = Buffer.alloc((w * ch + 1) * h);
+  for (let r = 0; r < h; r++) { raw[r * (w * ch + 1)] = 0; for (let c = 0; c < w; c++) { const px = fn(c, r); raw.set(px.slice(0, ch), r * (w * ch + 1) + 1 + c * ch); } }
   const crcT = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
   const crc = b => { let c = -1; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
   const chunk = (t, d) => { const o = Buffer.alloc(12 + d.length); o.writeUInt32BE(d.length); o.write(t, 4); d.copy(o, 8); o.writeUInt32BE(crc(o.subarray(4, 8 + d.length)), 8 + d.length); return o; };
-  const ih = Buffer.alloc(13); ih.writeUInt32BE(w); ih.writeUInt32BE(h, 4); ih[8] = 8; ih[9] = 2;
+  const ih = Buffer.alloc(13); ih.writeUInt32BE(w); ih.writeUInt32BE(h, 4); ih[8] = 8; ih[9] = alpha ? 6 : 2;
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ih), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
@@ -51,6 +51,20 @@ http.createServer(async (req, res) => {
     const sat = m[1] === 'sat';
     res.writeHead(200, { 'Content-Type': 'image/png', ...cors });
     return res.end(rgbPNG(256, 256, (c, r) => (c % 64 < 2 || r % 64 < 2) ? [120, 120, 120] : sat ? [70 + (c * r) % 40, 95, 60] : [242, 239, 233]));
+  }
+  m = /^\/fake\/labels\/(\d+)\/(\d+)\/(\d+)@2x\.png$/.exec(url.pathname);
+  if (m) {
+    // A fake label: a dark bar with a white halo in each tile's centre.
+    res.writeHead(200, { 'Content-Type': 'image/png', ...cors });
+    return res.end(rgbPNG(512, 512, (c, r) => (Math.abs(c - 256) < 70 && Math.abs(r - 256) < 12) ? (Math.abs(c - 256) < 66 && Math.abs(r - 256) < 8 ? [40, 40, 40, 255] : [255, 255, 255, 230]) : [0, 0, 0, 0], true));
+  }
+  if (url.pathname === '/fake/photon/api/') {
+    const q = (url.searchParams.get('q') || '').toLowerCase();
+    const all = [{ name: 'Merujal', osm_value: 'village', city: 'Urrô', county: 'Arouca', state: 'Aveiro', country: 'Portugal', c: [-8.2915, 40.8730] },
+                 { name: 'Mizarela', osm_value: 'hamlet', county: 'Arouca', state: 'Aveiro', country: 'Portugal', c: [-8.2840, 40.8590] },
+                 { name: 'Conímbriga', osm_value: 'archaeological_site', city: 'Condeixa-a-Velha', county: 'Condeixa-a-Nova', state: 'Coimbra', country: 'Portugal', c: [-8.4917, 40.0996] }];
+    const feats = all.filter(p => p.name.toLowerCase().startsWith(q.slice(0, 4))).map(({ c, ...p }) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: p }));
+    res.writeHead(200, { 'Content-Type': 'application/json', ...cors }); return res.end(JSON.stringify({ type: 'FeatureCollection', features: feats }));
   }
   if (url.pathname === '/fake/geo/reverse') { res.writeHead(200, { 'Content-Type': 'application/json', ...cors }); return res.end(JSON.stringify({ name: 'Condeixa-a-Velha', address: { village: 'Condeixa-a-Velha', municipality: 'Condeixa-a-Nova', county: 'Coimbra', state: 'Centro', country: 'Portugal' } })); }
   if (url.pathname === '/fake/geo/search') { res.writeHead(200, { 'Content-Type': 'application/json', ...cors }); return res.end(JSON.stringify([{ lat: '40.1010', lon: '-8.4900', name: 'Conímbriga', display_name: 'Conímbriga, Condeixa-a-Velha, Coimbra, Portugal', boundingbox: ['40.0980', '40.1040', '-8.4950', '-8.4850'], address: { village: 'Condeixa-a-Velha', county: 'Coimbra' } }])); }

@@ -15,7 +15,7 @@
   <p class="kicker">LIDAR map</p>
   <h1 id="title">Conímbriga</h1>
   <form class="search" id="search" role="search">
-    <input id="q" type="search" placeholder="Search a place" autocomplete="off" aria-label="Search a place">
+    <input id="q" type="search" placeholder="Village, peak, place…" autocomplete="off" aria-label="Search a place">
     <button type="submit" aria-label="Search">Go</button>
   </form>
   <ul class="results" id="results" hidden></ul>
@@ -42,6 +42,7 @@
       <button data-base="map" aria-pressed="false">Map<small>streets</small></button>
       <button data-base="sat" aria-pressed="false">Satellite<small>imagery</small></button>
     </div>
+    <label class="tog"><input type="checkbox" id="labels" checked> Place names on the relief<small>villages, hamlets, peaks</small></label>
     <div class="rng"><span>Relief opacity</span><output id="opO"></output><input id="op" type="range" min="0" max="1" step="0.05" value="1"></div>
   </div>
 
