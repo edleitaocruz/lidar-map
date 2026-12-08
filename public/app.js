@@ -576,18 +576,26 @@ const G3 = (() => {
   function meshSurface() { const p = plan(); return p.mode === 'chm' ? 'dsm' : p.main === 'g' ? 'dtm' : p.main; }
   function buildMesh() {
     const { wx0, wy0, ww, wh } = reg, lat = yToLat(wy0 - wh / 2), gs = Math.cos(lat * D2R);
-    const step = Math.max(ww, wh) / 899, nx = Math.max(2, Math.round(ww / step) + 1), ny = Math.max(2, Math.round(wh / step) + 1);
+    const step = Math.max(ww, wh) / (reg.polys && !BUDGET.phone ? 1279 : 899), nx = Math.max(2, Math.round(ww / step) + 1), ny = Math.max(2, Math.round(wh / step) + 1);
     const z = buildGrid(meshSurface(), nx, ny, wx0 - step / 2, wy0 + step / 2, step);
-    let zmin = Infinity; for (const v of z) if (v < zmin) zmin = v; if (!isFinite(zmin)) zmin = 0;
-    const [lo, hi] = range(z);
+    // For an area, only the ground inside its squares is kept: the model is cut to the area's shape.
+    const keep = new Uint8Array(nx * ny).fill(1);
+    if (reg.polys) for (let j = 0, q = 0; j < ny; j++) for (let i = 0; i < nx; i++, q++) keep[q] = inPolys(reg.polys, wx0 + i * step, wy0 - j * step) ? 1 : 0;
+    let zmin = Infinity; for (let q = 0; q < z.length; q++) if (keep[q] && z[q] < zmin) zmin = z[q]; if (!isFinite(zmin)) zmin = 0;
+    const [lo, hi] = range(reg.polys ? z.filter((v, q) => keep[q]) : z);
     const pos = new Float32Array(nx * ny * 3), uv = new Float32Array(nx * ny * 2), sx = ww * gs, sy = wh * gs;
     for (let j = 0, q = 0; j < ny; j++) for (let i = 0; i < nx; i++, q++) {
       const v = z[q];
       pos[q * 3] = i / (nx - 1) * sx - sx / 2; pos[q * 3 + 1] = ((v === v ? v : zmin) - zmin) * S.ex; pos[q * 3 + 2] = j / (ny - 1) * sy - sy / 2;
       uv[q * 2] = i / (nx - 1); uv[q * 2 + 1] = j / (ny - 1);
     }
-    const idx = new Uint32Array((nx - 1) * (ny - 1) * 6);
-    for (let j = 0, q = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i, b = a + 1, cc = a + nx, dd = cc + 1; idx[q++] = a; idx[q++] = cc; idx[q++] = b; idx[q++] = b; idx[q++] = cc; idx[q++] = dd; }
+    let idx = new Uint32Array((nx - 1) * (ny - 1) * 6), q = 0;
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i, b = a + 1, cc = a + nx, dd = cc + 1;
+      if (!(keep[a] && keep[b] && keep[cc] && keep[dd])) continue;
+      idx[q++] = a; idx[q++] = cc; idx[q++] = b; idx[q++] = b; idx[q++] = cc; idx[q++] = dd;
+    }
+    idx = idx.subarray(0, q);
     bufs.forEach(b => gl.deleteBuffer(b)); if (vao) gl.deleteVertexArray(vao);
     vao = gl.createVertexArray(); gl.bindVertexArray(vao);
     const vb = (data, loc, size) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0); return b; };
@@ -606,6 +614,11 @@ const G3 = (() => {
     drawBase(cx, tw, th, wx0, wy0, ws);
     cx.globalAlpha = S.base === 'none' ? 1 : S.op; cx.drawImage(rel, 0, 0); cx.globalAlpha = 1;
     if (S.labels && S.base !== 'map') drawLabels(cx, tw, th, wx0, wy0, ws, Math.max(1.5, tw / 800));
+    if (reg.polys) {
+      // Thin outline of each square on the model, so the 1 km sheets stay readable.
+      cx.strokeStyle = 'rgba(79,182,194,0.55)'; cx.lineWidth = Math.max(1, tw / 1600);
+      for (const pg of reg.polys) { cx.beginPath(); pg.forEach(([mx, my], i) => { const x = (mx - wx0) / ws, y = (wy0 - my) / ws; i ? cx.lineTo(x, y) : cx.moveTo(x, y); }); cx.closePath(); cx.stroke(); }
+    }
     gl.bindTexture(gl.TEXTURE_2D, tex);
     try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv); }
     catch { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, rel); }
@@ -625,7 +638,12 @@ const G3 = (() => {
   async function enter() {
     try { if (!init()) { alertNote('3D needs WebGL2, which this browser has turned off.'); return false; } }
     catch (e) { alertNote('3D could not start: ' + e.message); return false; }
-    const r = res(); reg = { wx0: V.mx - W / 2 * r, wy0: V.my + H / 2 * r, ww: W * r, wh: H * r };
+    // The loaded area (the current pin's, or a saved one under the middle of the screen); else the window.
+    const a = area3d();
+    if (a) {
+      const b = boxOf(a.polys.flat()), m = Math.max(b[2] - b[0], b[3] - b[1]) * 0.01;
+      reg = { wx0: b[0] - m, wy0: b[3] + m, ww: b[2] - b[0] + 2 * m, wh: b[3] - b[1] + 2 * m, polys: a.polys, name: a.name };
+    } else { const r = res(); reg = { wx0: V.mx - W / 2 * r, wy0: V.my + H / 2 * r, ww: W * r, wh: H * r }; }
     resize(); await rebuild(false); return true;
   }
   function resize() { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
@@ -664,7 +682,7 @@ const G3 = (() => {
   const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
   c.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clampD(cam.dist * Math.exp(e.deltaY * 0.0012)); draw(); }, { passive: false });
-  return { enter, rebuild, render, resize, zoom: f => { cam.dist = clampD(cam.dist * f); draw(); }, home: () => { home(); draw(); } };
+  return { enter, rebuild, render, resize, region: () => reg, zoom: f => { cam.dist = clampD(cam.dist * f); draw(); }, home: () => { home(); draw(); } };
 })();
 
 /* ---------- detailed sources: discovery, downloads ---------- */
@@ -874,6 +892,31 @@ function openArea(a) {
   setTitle(a.name); titleLock = { mx: V.mx, my: V.my, z: V.z };
   if (S.d3) { S.d3 = false; }
   fetchArea(); ui(); draw(); idle();
+}
+
+/** Point-in-polygon over a list of Mercator rings. */
+function inPolys(polys, x, y) {
+  for (const p of polys) {
+    let inside = false;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+      const [xi, yi] = p[i], [xj, yj] = p[j];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    if (inside) return true;
+  }
+  return false;
+}
+/** The area 3D should show: the pinned one, else a saved one under the middle of the screen. Squares with data only. */
+function area3d() {
+  if (AR.pin && AR.data) {
+    const polys = AR.data.cells.filter(c => c.units.length).map(c => ringToMerc(c.ring));
+    if (polys.length) return { polys, name: AR.name || $('#title').textContent };
+  }
+  for (const a of areas) {
+    const polys = a.cells.filter(c => c.n).map(c => ringToMerc(c.ring));
+    if (polys.length && inPolys(polys, V.mx, V.my)) return { polys, name: a.name };
+  }
+  return null;
 }
 
 /** Draws saved areas and the current pin's squares on the 2D overlay. */
@@ -1128,6 +1171,8 @@ function ui() {
   else if (detail && V.z < detail.minZoom - 0.5) why = `Zoom in closer to load ${esc(detail.name)}. It starts at street level.`;
   else why = 'Only coarse global terrain (about 30 m) here. It can’t separate trees from bare ground, so <b>With trees</b>, <b>Swipe</b> and <b>Canopy height</b> are off.';
   $('#surfHint').innerHTML = why;
+  const r3 = S.d3 && G3.region();
+  $('#d3Hint').textContent = `${r3 && r3.polys ? `3D shows the area “${r3.name}”.` : '3D shows what was on screen (drop a pin and load an area to see just that area).'} Drag to orbit, right-drag or Shift-drag to pan, scroll or pinch to zoom.`;
   $('#d2').setAttribute('aria-pressed', !S.d3); $('#d3').setAttribute('aria-pressed', S.d3); $('#d3Hint').hidden = !S.d3;
   document.querySelectorAll('[data-base]').forEach(b => b.setAttribute('aria-pressed', b.dataset.base === S.base));
   document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === p.mode || (b.dataset.m === 'chm' && S.mode === 'chm' && p.mode === 'chm')));
