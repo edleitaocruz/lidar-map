@@ -14,7 +14,7 @@ const CFG = {
     map: { url: qs.get('mapurl') || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', max: 19, attr: '© OpenStreetMap contributors' },
     sat: { url: qs.get('saturl') || 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', max: 19, attr: 'Imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community' },
   },
-  labels: { url: qs.get('labelsurl') || 'https://a.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}@2x.png', max: 20, attr: 'Place names © CARTO, © OpenStreetMap contributors' },
+  labels: { url: qs.get('overpass') || 'https://overpass-api.de/api/interpreter', attr: 'Place names © OpenStreetMap contributors' },
   home: { lat: 40.0996, lon: -8.4917, z: 17, title: 'Conímbriga' },
   geocoder: qs.get('geocoder') || 'https://nominatim.openstreetmap.org',
   photon: qs.get('photon') || 'https://photon.komoot.io',
@@ -330,6 +330,73 @@ function drawBase(ctx, cw, ch, wx0, wy0, ws) {
   const b = CFG.bases[S.base]; if (b) drawTiles(ctx, cw, ch, wx0, wy0, ws, b);
 }
 
+/* ---------- place names, drawn from OpenStreetMap (Overpass), no API key ---------- */
+// Places are fetched per zoom-12 tile (about 10 km) and kept in memory.
+const LBL_Z = 12, lblTiles = new Map(), lblQueue = [];
+let lblBusy = false;
+const PLACE_RANK = { city: [0, 9, 17], town: [1, 10, 15.5], village: [2, 12, 14], suburb: [3, 13, 13], hamlet: [4, 13.5, 13], neighbourhood: [5, 14.5, 12.5], locality: [6, 14.5, 12.5], isolated_dwelling: [7, 15, 12], peak: [5, 13, 12.5], archaeological_site: [4, 13, 12.5], ruins: [6, 14, 12] };
+function lblFetchNext() {
+  if (lblBusy || !lblQueue.length) return;
+  const key = lblQueue.shift(), t = lblTiles.get(key); if (!t || t.st !== 'queued') return lblFetchNext();
+  lblBusy = true; t.st = 'loading';
+  const [x, y] = key.split('/').map(Number), n = 2 ** LBL_Z;
+  const w = x / n * 360 - 180, e = (x + 1) / n * 360 - 180;
+  const lat = k => Math.atan(Math.sinh(Math.PI * (1 - 2 * k / n))) / D2R, N = lat(y), Sx = lat(y + 1);
+  const b = `${Sx.toFixed(5)},${w.toFixed(5)},${N.toFixed(5)},${e.toFixed(5)}`;
+  const q = `[out:json][timeout:25];(node["place"~"^(city|town|village|hamlet|suburb|neighbourhood|locality|isolated_dwelling)$"]["name"](${b});node["natural"="peak"]["name"](${b});nwr["historic"~"^(archaeological_site|ruins)$"]["name"](${b}););out center 400;`;
+  fetch(CFG.labels.url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
+    .then(r => (r.ok ? r.json() : Promise.reject(new Error('overpass ' + r.status))))
+    .then(j => {
+      t.items = (j.elements || []).map(el => {
+        const tg = el.tags || {}, kind = tg.place || (tg.natural === 'peak' ? 'peak' : tg.historic);
+        const la = el.lat ?? el.center?.lat, lo = el.lon ?? el.center?.lon;
+        return la == null ? null : { name: tg.name, kind, mx: lonToX(lo), my: latToY(la), ele: tg.ele };
+      }).filter(Boolean);
+      t.st = 'ok'; draw();
+    })
+    .catch(() => { t.st = 'error'; t.retry = Date.now() + 30000; })
+    .finally(() => { lblBusy = false; setTimeout(lblFetchNext, 1100); });
+}
+/** Draws place names for a box into ctx (cw×ch px at ws metres per px); scale enlarges text for 3D textures. */
+function drawLabels(ctx, cw, ch, wx0, wy0, ws, scale) {
+  const z = Math.log2(WORLD / (256 * ws * scale));
+  if (z < 10) return;
+  const n = 2 ** LBL_Z, tw = WORLD / n;
+  const tx0 = Math.floor((wx0 + HALF) / tw), tx1 = Math.floor((wx0 + cw * ws + HALF) / tw);
+  const ty0 = Math.floor((HALF - wy0) / tw), ty1 = Math.floor((HALF - (wy0 - ch * ws)) / tw);
+  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 30) return;
+  const items = [];
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+    const key = `${tx}/${ty}`; let t = lblTiles.get(key);
+    if (!t || (t.st === 'error' && Date.now() > t.retry)) { t = { st: 'queued' }; lblTiles.set(key, t); lblQueue.push(key); }
+    if (t.st === 'ok') items.push(...t.items);
+  }
+  lblFetchNext();
+  const shown = items.filter(p => PLACE_RANK[p.kind] && z >= PLACE_RANK[p.kind][1]).sort((a, b) => PLACE_RANK[a.kind][0] - PLACE_RANK[b.kind][0]);
+  const boxes = [];
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  for (const p of shown) {
+    const x = (p.mx - wx0) / ws, y = (wy0 - p.my) / ws;
+    if (x < -50 || y < -20 || x > cw + 50 || y > ch + 20) continue;
+    const [, , size] = PLACE_RANK[p.kind], fs = size * scale, special = p.kind === 'peak' || p.kind === 'archaeological_site' || p.kind === 'ruins';
+    const label = p.kind === 'peak' && p.ele ? `${p.name} ${Math.round(p.ele)} m` : p.name;
+    ctx.font = `${p.kind === 'city' || p.kind === 'town' || p.kind === 'village' ? 700 : 600} ${fs}px Archivo, system-ui, sans-serif`;
+    const w = ctx.measureText(label).width, ly = special ? y - fs * 0.9 : y, box = [x - w / 2 - 3, ly - fs * 0.6, x + w / 2 + 3, ly + fs * 0.6];
+    if (boxes.some(b => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) continue;
+    boxes.push(box);
+    if (special) {
+      ctx.fillStyle = p.kind === 'peak' ? '#3a2f22' : '#7a2e12';
+      ctx.beginPath();
+      if (p.kind === 'peak') { ctx.moveTo(x, y - 4 * scale); ctx.lineTo(x + 4 * scale, y + 3 * scale); ctx.lineTo(x - 4 * scale, y + 3 * scale); }
+      else ctx.arc(x, y, 3.2 * scale, 0, 7);
+      ctx.fill();
+    }
+    ctx.lineWidth = 3.5 * scale; ctx.strokeStyle = 'rgba(250,248,242,0.92)'; ctx.strokeText(label, x, ly);
+    ctx.fillStyle = p.kind === 'archaeological_site' || p.kind === 'ruins' ? '#7a2e12' : '#1d211e'; ctx.fillText(label, x, ly);
+  }
+  ctx.restore();
+}
+
 /* ---------- 2D drawing ---------- */
 let raf = 0;
 function draw() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (S.d3) G3.render(); else paint(); }); }
@@ -356,7 +423,7 @@ function paint() {
 function paintOver() {
   cOver.setTransform(DPR, 0, 0, DPR, 0, 0); cOver.clearRect(0, 0, W, H);
   // Village and place names over the relief, so small localities can be found by eye.
-  if (S.labels && S.base !== 'map') { const r = res(); drawTiles(cOver, W, H, V.mx - W / 2 * r, V.my + H / 2 * r, r, CFG.labels); }
+  if (S.labels && S.base !== 'map') { const r = res(); drawLabels(cOver, W, H, V.mx - W / 2 * r, V.my + H / 2 * r, r, 1); }
   const p = plan();
   if (p.right) {
     const x = S.swX * W;
@@ -444,7 +511,7 @@ const G3 = (() => {
     const img = rx.createImageData(tw, th); renderRelief(img.data, tw, th, wx0, wy0, ws, null); rx.putImageData(img, 0, 0);
     drawBase(cx, tw, th, wx0, wy0, ws);
     cx.globalAlpha = S.base === 'none' ? 1 : S.op; cx.drawImage(rel, 0, 0); cx.globalAlpha = 1;
-    if (S.labels && S.base !== 'map') drawTiles(cx, tw, th, wx0, wy0, ws, CFG.labels);
+    if (S.labels && S.base !== 'map') drawLabels(cx, tw, th, wx0, wy0, ws, Math.max(1.5, tw / 800));
     gl.bindTexture(gl.TEXTURE_2D, tex);
     try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv); }
     catch { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, rel); }

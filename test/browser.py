@@ -1,7 +1,7 @@
 # Headless Chrome walkthrough of the site on the local dev server. Screenshots go to /tmp/shots.
 import asyncio, sys
 from playwright.async_api import async_playwright
-Q = '?global=/fake/global/{z}/{x}/{y}.png&mapurl=/fake/map/{z}/{x}/{y}.png&saturl=/fake/sat/{z}/{x}/{y}.png&geocoder=/fake/geo'
+Q = '?global=/fake/global/{z}/{x}/{y}.png&mapurl=/fake/map/{z}/{x}/{y}.png&saturl=/fake/sat/{z}/{x}/{y}.png&geocoder=/fake/geo&photon=/fake/photon&overpass=/fake/overpass'
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'])

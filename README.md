@@ -30,8 +30,8 @@ sheets are kept in `data/`. To update later: `git pull`, then `node local.mjs` a
 | Portugal mainland | DGT national LiDAR 2024 (CC BY 4.0) | 50 cm (2 m when zoomed out) | both |
 | Everywhere else | Terrain Tiles, Mapzen & AWS Open Data (SRTM and others) | about 30 m | one model only |
 
-Base layers: OpenStreetMap (map) and Esri World Imagery (satellite). Place-name labels over the relief:
-CARTO labels-only tiles. Place search: Photon (komoot, as-you-type, biased to the view) merged with Nominatim.
+Base layers: OpenStreetMap (map) and Esri World Imagery (satellite). Place-name labels over the relief are drawn by the page from OpenStreetMap
+(villages, hamlets, farmsteads, peaks, archaeological sites) via the Overpass API, no key needed. Place search: Photon (komoot, as-you-type, biased to the view) merged with Nominatim.
 
 ### Portugal: DGT login
 

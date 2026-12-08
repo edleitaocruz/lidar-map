@@ -58,6 +58,16 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'image/png', ...cors });
     return res.end(rgbPNG(512, 512, (c, r) => (Math.abs(c - 256) < 70 && Math.abs(r - 256) < 12) ? (Math.abs(c - 256) < 66 && Math.abs(r - 256) < 8 ? [40, 40, 40, 255] : [255, 255, 255, 230]) : [0, 0, 0, 0], true));
   }
+  if (url.pathname === '/fake/overpass') {
+    const els = [
+      { type: 'node', lat: 40.0996, lon: -8.4917, tags: { historic: 'archaeological_site', name: 'Ruínas de Conímbriga' } },
+      { type: 'node', lat: 40.1005, lon: -8.4870, tags: { place: 'village', name: 'Condeixa-a-Velha' } },
+      { type: 'node', lat: 40.0985, lon: -8.4950, tags: { place: 'hamlet', name: 'Alcabideque' } },
+      { type: 'node', lat: 40.0975, lon: -8.4890, tags: { natural: 'peak', name: 'Alto do Cabeço', ele: '138' } },
+      { type: 'node', lat: 40.1010, lon: -8.4935, tags: { place: 'isolated_dwelling', name: 'Casal do Monte' } },
+    ];
+    res.writeHead(200, { 'Content-Type': 'application/json', ...cors }); return res.end(JSON.stringify({ elements: els }));
+  }
   if (url.pathname === '/fake/photon/api/') {
     const q = (url.searchParams.get('q') || '').toLowerCase();
     const all = [{ name: 'Merujal', osm_value: 'village', city: 'Urrô', county: 'Arouca', state: 'Aveiro', country: 'Portugal', c: [-8.2915, 40.8730] },
