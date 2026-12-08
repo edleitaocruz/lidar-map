@@ -78,16 +78,21 @@ export function start() {
     const url = new URL(req.url, `http://${req.headers.host}`), host = req.headers.host.split(':')[0], ck = cookies(req);
     const send = (code, b, h = {}) => { res.writeHead(code, h); res.end(b); };
     if (host === 'localhost' && url.pathname === '/') return send(200, '<html>CDD</html>', { 'Set-Cookie': 'cdd_visit=1; Path=/' });
+    if (host === 'localhost' && url.pathname === '/auth/login') return send(302, '', { Location: `${AUTH}/realms/dgterritorio/protocol/openid-connect/auth?client_id=aai-oidc-dgt&state=st42&code_challenge=x`, 'Set-Cookie': 'connect.sid=pending; Path=/; HttpOnly' });
     if (host === '127.0.0.1' && url.pathname.endsWith('/openid-connect/auth'))
-      return send(200, `<html><form id="kc-form-login" class="x" action="/realms/dgterritorio/login-actions/authenticate?session_code=abc&amp;execution=e1&amp;client_id=aai-oidc-dgt" method="post"><input type="hidden" name="credentialId" value=""><input name="username"><input name="password" type="password"></form></html>`, { 'Set-Cookie': 'AUTH_SESSION_ID=s1; Path=/realms/dgterritorio/; HttpOnly', 'Content-Type': 'text/html' });
+      return send(200, `<html><form id="kc-form-login" class="x" action="/realms/dgterritorio/login-actions/authenticate?session_code=abc&amp;execution=e1&amp;client_id=aai-oidc-dgt" method="post"><input type="hidden" name="credentialId" value=""><input name="username"><input name="password" type="password"></form></html>`, { 'Set-Cookie': [`AUTH_SESSION_ID=s1; Path=/realms/dgterritorio/; HttpOnly`, `KC_STATE=${url.searchParams.get('state') || ''}; Path=/realms/dgterritorio/`], 'Content-Type': 'text/html' });
     if (host === '127.0.0.1' && url.pathname.endsWith('/login-actions/authenticate') && req.method === 'POST') {
       const f = new URLSearchParams(await body(req));
       if (ck.AUTH_SESSION_ID !== 's1' || url.searchParams.get('execution') !== 'e1') return send(400, 'bad session');
       if (f.get('username') !== USER || f.get('password') !== PASS) return send(200, '<html><form id="kc-form-login" action="/x">Invalid username or password.</form></html>', { 'Content-Type': 'text/html' });
       stats.logins++;
-      return send(302, '', { Location: `${MAIN}/auth/callback?code=xyz` });
+      return send(302, '', { Location: `${MAIN}/auth/callback?code=xyz${ck.KC_STATE ? '&state=' + ck.KC_STATE : ''}` });
     }
-    if (host === 'localhost' && url.pathname === '/auth/callback') return send(302, '', { Location: `${MAIN}/`, 'Set-Cookie': 'cdd_session=valid; Path=/; HttpOnly' });
+    if (host === 'localhost' && url.pathname === '/auth/callback') {
+      // Like the portal: only a login it started itself (matching state) gets a session that can download.
+      const full = url.searchParams.get('state') === 'st42' && ck['connect.sid'] === 'pending';
+      return send(302, '', { Location: `${MAIN}/`, 'Set-Cookie': [`cdd_session=valid; Path=/; HttpOnly`, `cdd_full=${full ? 'yes' : 'no'}; Path=/`] });
+    }
     if (host === 'localhost' && url.pathname === '/dgt-be/v1/search' && req.method === 'POST') {
       if (ck.cdd_session !== 'valid') return send(401, '{"error":"unauthorized"}');
       stats.searches++;
@@ -119,7 +124,7 @@ export function start() {
       if (!tok || Date.now() - tok.t > 60000) return send(403, '{"status":403,"message":"Forbidden Access - Expired token or file not found"}', { 'Content-Type': 'application/json; charset=utf-8' });
       tokens.delete(url.pathname.split('/').pop());
       // Like the real portal: fails when the request doesn't look like a browser's.
-      if (tok.gone || !req.headers['accept-language']) return send(500, '{"status":500,"message":"Internal Server Error"}', { 'Content-Type': 'application/json; charset=utf-8' });
+      if (tok.gone || ck.cdd_full !== 'yes' || !req.headers['accept-language']) return send(500, '{"status":500,"message":"Internal Server Error"}', { 'Content-Type': 'application/json; charset=utf-8' });
       return send(302, '', { Location: `${MAIN}/signed/${tok.coll}/${tok.id}?sig=ok` });
     }
     if (url.pathname.startsWith('/signed/')) {
