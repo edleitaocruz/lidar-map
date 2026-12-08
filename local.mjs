@@ -52,6 +52,23 @@ async function loadLogin() {
 }
 
 await loadLogin();
+const argAfter = flag => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv.slice(i + 1) : null; };
+if (argAfter('--test-link') || argAfter('--try-url')) {
+  process.env.LOCAL_STORE = path.join(root, 'data');
+  const dgt = await import('./lib/dgt.mjs');
+  if (argAfter('--test-link')) {
+    const [coll = 'MDT-50cm', num = '169348'] = argAfter('--test-link');
+    const r = await dgt.testLink(coll, num);
+    console.log(`\nCookies held for DGT (names only): ${r.cookies.join(', ') || 'none'}`);
+    if (!r.items.length) console.log(`No ${coll} sheet ${num} found.`);
+    for (const i of r.items) console.log(`\n${i.id}  version ${i.version || '?'}\n${i.href}`);
+    console.log('\nOpen the first link in Firefox (signed in to DGT) and say whether the file downloads.');
+  } else {
+    const [url] = argAfter('--try-url');
+    console.log(await dgt.tryUrl(url));
+  }
+  process.exit(0);
+}
 if (process.argv.includes('--save-dgt-pages')) {
   const { savePages } = await import('./lib/dgt.mjs');
   process.env.LOCAL_STORE = path.join(root, 'data');
