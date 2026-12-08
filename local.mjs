@@ -55,6 +55,7 @@ await loadLogin();
 const argAfter = flag => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv.slice(i + 1) : null; };
 if (argAfter('--test-link') || argAfter('--try-url')) {
   process.env.LOCAL_STORE = path.join(root, 'data');
+  process.env.LIDAR_DEBUG ??= '1';
   const dgt = await import('./lib/dgt.mjs');
   if (argAfter('--test-link')) {
     const [coll = 'MDT-50cm', num = '169348'] = argAfter('--test-link');
@@ -64,8 +65,8 @@ if (argAfter('--test-link') || argAfter('--try-url')) {
     for (const i of r.items) console.log(`\n${i.id}  version ${i.version || '?'}\n${i.href}`);
     console.log('\nOpen the first link in Firefox (signed in to DGT) and say whether the file downloads.');
   } else {
-    const [url] = argAfter('--try-url');
-    console.log(await dgt.tryUrl(url));
+    const [url] = argAfter('--try-url'), cookie = argAfter('--cookie')?.[0];
+    console.log(await dgt.tryUrl(url, cookie));
   }
   process.exit(0);
 }
