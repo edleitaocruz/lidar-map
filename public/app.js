@@ -641,10 +641,11 @@ async function prepare(force, zTile) {
 function runFetches() {
   while (fetching < 1 && fetchQ.length) {
     const u = fetchQ.shift(); fetching++;
-    fetch(`/api/fetch?src=${detail.id}&coll=${encodeURIComponent(u.coll)}&num=${encodeURIComponent(u.num)}`, { method: 'POST' })
+    // A sheet that takes over 4 minutes is given up on, so one stuck download never blocks the rest.
+    fetch(`/api/fetch?src=${detail.id}&coll=${encodeURIComponent(u.coll)}&num=${encodeURIComponent(u.num)}`, { method: 'POST', signal: AbortSignal.timeout(240000) })
       .then(async r => { if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || `HTTP ${r.status}`); } })
       .then(() => { fetchErr = null; })
-      .catch(e => { fetchErr = `Could not download sheet ${u.num}: ${e.message}`; })
+      .catch(e => { fetchErr = `Could not download sheet ${u.num}: ${e.name === 'TimeoutError' ? 'it took too long; it will be tried again later' : e.message}`; })
       .finally(() => { fetching--; fetchDone++; retryPending(); ui(); runFetches(); if (!fetching && !fetchQ.length) { fetchDone = fetchTotal = 0; ui(); } });
   }
 }
