@@ -43,7 +43,8 @@ Set these environment variables on the Netlify project (Project configuration �
 Check the setup at `/api/status`: it tries the login and a search at Conímbriga and reports each step
 (never the credentials).
 
-The first visit to an area downloads the DGT sheets (1 km × 1 km each) one at a time; the panel shows
+DGT's portal refuses download requests from Node's own HTTP client (HTTP 500) but accepts the
+same request from `curl`, so downloads go through `curl` (built into macOS). The first visit to an area downloads the DGT sheets (1 km × 1 km each) one at a time; the panel shows
 progress. Sheets and generated tiles are kept in Netlify Blobs, so later visits are fast.
 
 ## How it works
