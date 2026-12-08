@@ -28,7 +28,7 @@ const yToLat = y => (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) / D2R;
 const resAt = z => WORLD / (256 * 2 ** z);
 
 /* ---------- state ---------- */
-const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 2, r: 12, rg: 0.5, hr: 10, opn: 'pos', base: 'none', op: 1, d3: false, swX: 0.5, labels: true };
+const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', base: 'none', op: 1, d3: false, swX: 0.5, labels: true, grid: true };
 const V = { mx: 0, my: 0, z: 17 };
 let W = 0, H = 0, DPR = 1, interacting = false;
 let detail = null;            // the detailed source covering this view, from /api/sources
@@ -614,7 +614,7 @@ const G3 = (() => {
     drawBase(cx, tw, th, wx0, wy0, ws);
     cx.globalAlpha = S.base === 'none' ? 1 : S.op; cx.drawImage(rel, 0, 0); cx.globalAlpha = 1;
     if (S.labels && S.base !== 'map') drawLabels(cx, tw, th, wx0, wy0, ws, Math.max(1.5, tw / 800));
-    if (reg.polys) {
+    if (reg.polys && S.grid) {
       // Thin outline of each square on the model, so the 1 km sheets stay readable.
       cx.strokeStyle = 'rgba(79,182,194,0.55)'; cx.lineWidth = Math.max(1, tw / 1600);
       for (const pg of reg.polys) { cx.beginPath(); pg.forEach(([mx, my], i) => { const x = (mx - wx0) / ws, y = (wy0 - my) / ws; i ? cx.lineTo(x, y) : cx.moveTo(x, y); }); cx.closePath(); cx.stroke(); }
@@ -926,7 +926,7 @@ function drawAreas(ctx) {
   // Fills only while squares are small on screen; zoomed in, just outlines, so the relief reads clearly.
   const cellPx = 1000 / (res() * Math.cos(yToLat(V.my) * D2R)), fillK = clamp((420 - cellPx) / 260, 0, 1);
   const fill = (rgb, a) => { if (a * fillK > 0.01) { ctx.fillStyle = `rgba(${rgb},${a * fillK})`; ctx.fill(); } };
-  for (const a of areas) {
+  for (const a of S.grid ? areas : []) {
     if (a.id === AR.id && AR.pin) continue;
     for (const c of a.cells) {
       if (!c.n) continue;
@@ -934,7 +934,7 @@ function drawAreas(ctx) {
       ctx.strokeStyle = 'rgba(79,182,194,0.55)'; ctx.lineWidth = 1; ctx.stroke();
     }
   }
-  if (AR.pin && AR.data) {
+  if (AR.pin && AR.data && S.grid) {
     const sm = areaSummary(), over = sm.withData > BUDGET.squares;
     for (const c of AR.data.cells) {
       poly(c.ring);
@@ -999,7 +999,7 @@ function areaUi() {
     if (p && p.done < p.total) { $('#areaDlText').textContent = `Downloading ${p.done + 1} of ${p.total} sheets${p.failed ? ` · ${p.failed} failed` : ''}. About ${Math.round(5 + (AR.data?.mbPerSheet || 10) / 2)} s each. You can keep looking around.`; $('#areaDlBar').style.width = (p.done / p.total * 100) + '%'; }
   }
   // Saved areas
-  $('#savedH').hidden = !areas.length;
+  $('#savedH').hidden = !areas.length; $('#gridTog').hidden = !areas.length && !AR.pin; $('#grid').checked = S.grid;
   $('#areaList').innerHTML = areas.map(a => {
     const p = areaProg.get(a.id), squares = a.cells.filter(c => c.n).length;
     const st = p && p.done < p.total ? `downloading ${p.done} of ${p.total}` : a.stored >= a.total ? 'all stored' : `${a.stored} of ${a.total} sheets stored`;
@@ -1209,6 +1209,7 @@ $('#d3').onclick = async () => { if (S.d3) return; if (S.surf === 'sw') S.surf =
 document.querySelectorAll('[data-base]').forEach(b => b.onclick = () => { const was = S.base; S.base = b.dataset.base; if (was === 'none' && S.base !== 'none' && S.op === 1) S.op = 0.6; if (S.base === 'none') S.op = 1; after(); });
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => { S.mode = b.dataset.m; after(); });
 $('#labels').onchange = e => { S.labels = e.target.checked; after(); };
+$('#grid').onchange = e => { S.grid = e.target.checked; after(); };
 $('#opPos').onclick = () => { S.opn = 'pos'; after(); }; $('#opNeg').onclick = () => { S.opn = 'neg'; after(); };
 $('#pinBtn').onclick = $('#pinTool').onclick = () => { if (S.d3) { S.d3 = false; ui(); draw(); } setPinning(!AR.pinning); };
 $('#pinCancel').onclick = () => setPinning(false);
@@ -1236,6 +1237,7 @@ for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op', 'hr']) {
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
   if (e.key === 'Escape' && AR.pinning) { setPinning(false); return; }
+  if (e.key === 'g' || e.key === 'G') { S.grid = !S.grid; $('#grid').checked = S.grid; after(); return; }
   if (e.key === 't' || e.key === 'T') { const a = surfacesHere(); if (a.includes('dsm') && a.includes('dtm')) setSurf(S.surf === 'dsm' ? 'dtm' : 'dsm'); }
   else if (e.key === '+' || e.key === '=') S.d3 ? G3.zoom(1 / 1.4) : setZoom(V.z + 1);
   else if (e.key === '-') S.d3 ? G3.zoom(1.4) : setZoom(V.z - 1);

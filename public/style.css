@@ -107,3 +107,4 @@ canvas[hidden],.ov[hidden]{display:none}
   .read{max-width:calc(100% - 24px);bottom:62px}
   .pinning{top:56px;left:12px;transform:none;white-space:normal;max-width:calc(100% - 80px)}
 }
+.tog[hidden]{display:none}
