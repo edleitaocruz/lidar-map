@@ -53,6 +53,14 @@ async function loadLogin() {
 
 await loadLogin();
 const argAfter = flag => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv.slice(i + 1) : null; };
+if (argAfter('--diagnose-download')) {
+  process.env.LOCAL_STORE = path.join(root, 'data');
+  const dgt = await import('./lib/dgt.mjs');
+  const [coll = 'MDT-50cm', num = '190441'] = argAfter('--diagnose-download');
+  console.log(`Trying four ways to download ${coll} ${num} (each with a fresh link)...`);
+  console.log((await dgt.diagnoseDownload(coll, num)).join('\n'));
+  process.exit(0);
+}
 if (argAfter('--test-link') || argAfter('--try-url')) {
   process.env.LOCAL_STORE = path.join(root, 'data');
   process.env.LIDAR_DEBUG ??= '1';
