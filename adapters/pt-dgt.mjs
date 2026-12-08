@@ -70,14 +70,20 @@ export default {
     const item = await sheets.getJSON(`${c}/${num}/item`);
     if (!item) throw new Error('Unknown sheet: list the view first');
     // Download links are single-use and expire, so ask for a fresh one right before downloading.
+    // DGT may list several versions of a sheet; try the newest first, then the others.
     let bytes, err;
-    for (let attempt = 0; attempt < 2 && !bytes; attempt++) {
-      try {
-        const [lo, la] = fromPT((item.rect[0] + item.rect[2]) / 2, (item.rect[1] + item.rect[3]) / 2), d = 0.0005;
-        const fresh = (await dgt.search(c, [lo - d, la - d, lo + d, la + d])).find(it => it.num === num);
-        if (!fresh) throw new Error(`Sheet ${num} is no longer listed by DGT`);
-        bytes = await dgt.download(fresh.href);
-      } catch (e) { err = e; if (!e.retryable) break; }
+    const [lo, la] = fromPT((item.rect[0] + item.rect[2]) / 2, (item.rect[1] + item.rect[3]) / 2), d = 0.0005;
+    for (let round = 0; round < 2 && !bytes; round++) {
+      let found;
+      try { found = (await dgt.search(c, [lo - d, la - d, lo + d, la + d])).filter(it => it.num === num); }
+      catch (e) { err = e; break; }
+      if (!found.length) { err = new Error(`Sheet ${num} is no longer listed by DGT`); break; }
+      if (process.env.LIDAR_DEBUG) console.log(`  [dgt] ${c} ${num}: ${found.map(f => `${f.id} v${f.version || '?'}`).join(', ')}`);
+      // Each search hands out single-use links, so every candidate after a failure needs a new search.
+      const cand = found[Math.min(round, found.length - 1)];
+      try { bytes = await dgt.download(cand.href); }
+      catch (e) { err = e; if (!e.retryable) break; }
+      if (!bytes && found.length === 1 && round === 0) continue;
     }
     if (!bytes) { await remember(err); throw err; }
     const t = readTiff(bytes);

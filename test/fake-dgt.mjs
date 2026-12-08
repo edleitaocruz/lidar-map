@@ -97,9 +97,12 @@ export function start() {
         const b = sheetBox(ei, ni), ring = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]].map(([x, y]) => fromPT(x, y));
         const lo = ring.map(p => p[0]), la = ring.map(p => p[1]);
         if (Math.min(...lo) > e || Math.max(...lo) < w || Math.min(...la) > n || Math.max(...la) < s) continue;
-        const id = `${coll}-${ei}${ni}-07-2024`, token = Math.random().toString(16).slice(2) + Date.now().toString(16);
-        tokens.set(token, { coll, id, t: Date.now() });
-        feats.push({ type: 'Feature', id, collection: coll, bbox: b, geometry: { type: 'Polygon', coordinates: [ring] }, assets: { data: { href: `${MAIN}/dgt-be/v1/download/${token}`, type: 'image/tiff; application=geotiff' } }, links: [{ rel: 'self', href: `${MAIN}/dgt-be/v1/collections/${coll}/items/${id}` }] });
+        const id = `${coll}-${ei}${ni}-07-2024`;
+        for (const version of [1, 2]) {
+        const token = Math.random().toString(16).slice(2) + Date.now().toString(16);
+        tokens.set(token, { coll, id, t: Date.now(), gone: version === 1 });
+        feats.push({ type: 'Feature', id, collection: coll, bbox: b, geometry: { type: 'Polygon', coordinates: [ring] }, properties: { version, datetime: '2024-07-01T00:00:00Z' }, assets: { data: { href: `${MAIN}/dgt-be/v1/download/${token}`, type: 'image/tiff; application=geotiff' } }, links: [{ rel: 'self', href: `${MAIN}/dgt-be/v1/collections/${coll}/items/${id}` }] });
+        }
       }
       return send(200, JSON.stringify({ status: 'ok', data: { type: 'FeatureCollection', features: feats } }), { 'Content-Type': 'application/json' });
     }
@@ -109,7 +112,7 @@ export function start() {
       if (!tok || Date.now() - tok.t > 60000) return send(403, '{"status":403,"message":"Forbidden Access - Expired token or file not found"}', { 'Content-Type': 'application/json; charset=utf-8' });
       tokens.delete(url.pathname.split('/').pop());
       // Like the real portal: fails when the request doesn't look like a browser's.
-      if (!req.headers['accept-language']) return send(500, '{"status":500,"message":"Internal Server Error"}', { 'Content-Type': 'application/json; charset=utf-8' });
+      if (tok.gone || !req.headers['accept-language']) return send(500, '{"status":500,"message":"Internal Server Error"}', { 'Content-Type': 'application/json; charset=utf-8' });
       return send(302, '', { Location: `${MAIN}/signed/${tok.coll}/${tok.id}?sig=ok` });
     }
     if (url.pathname.startsWith('/signed/')) {
