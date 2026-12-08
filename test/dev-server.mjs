@@ -1,0 +1,74 @@
+// Local stand-in for Netlify: serves public/, runs the functions with Netlify-style
+// (req, context.params) calls, and fakes the outside services the browser uses.
+// Usage: node test/dev-server.mjs  (port 8888)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+process.env.LOCAL_STORE ||= '/tmp/lidar-store';
+process.env.DGT_BASE ||= 'http://localhost:9100';
+process.env.DGT_AUTH_BASE ||= 'http://127.0.0.1:9100';
+if (!process.env.NO_CREDS) { process.env.DGT_EMAIL ||= 'test@example.pt'; process.env.DGT_PASSWORD ||= 'secret'; }
+
+const fake = await import('./fake-dgt.mjs');
+await fake.start();
+const { terrariumPNG } = await import('../lib/png.mjs');
+const { tileToLonLat } = await import('../lib/geo.mjs');
+
+const routes = [];
+for (const f of fs.readdirSync(path.join(root, 'netlify/functions'))) {
+  const mod = await import(path.join(root, 'netlify/functions', f));
+  const re = new RegExp('^' + mod.config.path.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$');
+  routes.push({ re, handler: mod.default });
+}
+
+function rgbPNG(w, h, fn) {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let r = 0; r < h; r++) { raw[r * (w * 3 + 1)] = 0; for (let c = 0; c < w; c++) { const [R, G, B] = fn(c, r); raw.set([R, G, B], r * (w * 3 + 1) + 1 + c * 3); } }
+  const crcT = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
+  const crc = b => { let c = -1; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
+  const chunk = (t, d) => { const o = Buffer.alloc(12 + d.length); o.writeUInt32BE(d.length); o.write(t, 4); d.copy(o, 8); o.writeUInt32BE(crc(o.subarray(4, 8 + d.length)), 8 + d.length); return o; };
+  const ih = Buffer.alloc(13); ih.writeUInt32BE(w); ih.writeUInt32BE(h, 4); ih[8] = 8; ih[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ih), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost:8888');
+  const cors = { 'Access-Control-Allow-Origin': '*' };
+  // Fake global terrain: smooth hills, Terrarium tiles.
+  let m = /^\/fake\/global\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(url.pathname);
+  if (m) {
+    const [z, x, y] = m.slice(1).map(Number), out = new Float32Array(65536);
+    for (let r = 0; r < 256; r++) for (let c = 0; c < 256; c++) { const [lo, la] = tileToLonLat(z, x + (c + 0.5) / 256, y + (r + 0.5) / 256); out[r * 256 + c] = 90 + 60 * Math.sin(lo * 40) * Math.cos(la * 35); }
+    res.writeHead(200, { 'Content-Type': 'image/png', ...cors }); return res.end(terrariumPNG(out));
+  }
+  m = /^\/fake\/(map|sat)\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(url.pathname);
+  if (m) {
+    const sat = m[1] === 'sat';
+    res.writeHead(200, { 'Content-Type': 'image/png', ...cors });
+    return res.end(rgbPNG(256, 256, (c, r) => (c % 64 < 2 || r % 64 < 2) ? [120, 120, 120] : sat ? [70 + (c * r) % 40, 95, 60] : [242, 239, 233]));
+  }
+  if (url.pathname === '/fake/geo/reverse') { res.writeHead(200, { 'Content-Type': 'application/json', ...cors }); return res.end(JSON.stringify({ name: 'Condeixa-a-Velha', address: { village: 'Condeixa-a-Velha', municipality: 'Condeixa-a-Nova', county: 'Coimbra', state: 'Centro', country: 'Portugal' } })); }
+  if (url.pathname === '/fake/geo/search') { res.writeHead(200, { 'Content-Type': 'application/json', ...cors }); return res.end(JSON.stringify([{ lat: '40.1010', lon: '-8.4900', name: 'Conímbriga', display_name: 'Conímbriga, Condeixa-a-Velha, Coimbra, Portugal', boundingbox: ['40.0980', '40.1040', '-8.4950', '-8.4850'], address: { village: 'Condeixa-a-Velha', county: 'Coimbra' } }])); }
+  for (const r of routes) {
+    const mm = r.re.exec(url.pathname);
+    if (!mm) continue;
+    const body = ['GET', 'HEAD'].includes(req.method) ? undefined : await new Promise(ok => { const b = []; req.on('data', d => b.push(d)); req.on('end', () => ok(Buffer.concat(b))); });
+    const request = new Request(url, { method: req.method, headers: req.headers, body });
+    const t = Date.now();
+    let resp;
+    try { resp = await r.handler(request, { params: mm.groups || {} }); } catch (e) { resp = new Response(String(e.stack), { status: 500 }); }
+    if (process.env.LOG) console.log(req.method, url.pathname + url.search, resp.status, Date.now() - t + 'ms');
+    res.writeHead(resp.status, Object.fromEntries(resp.headers));
+    return res.end(Buffer.from(await resp.arrayBuffer()));
+  }
+  const file = path.join(root, 'public', url.pathname === '/' ? 'index.html' : url.pathname);
+  if (file.startsWith(path.join(root, 'public')) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' }); return res.end(fs.readFileSync(file));
+  }
+  res.writeHead(404); res.end('not found');
+}).listen(8888, () => console.log('dev server on http://localhost:8888'));

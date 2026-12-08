@@ -1,0 +1,10 @@
+{
+  "name": "lidar-map",
+  "private": true,
+  "type": "module",
+  "description": "Personal LiDAR terrain viewer: bare earth, surface, relief shading and 3D, with on-demand national LiDAR sources.",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@netlify/blobs": "^8.1.0"
+  }
+}

@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>LIDAR map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+<aside class="tray" id="tray">
+  <p class="kicker">LIDAR map</p>
+  <h1 id="title">Conímbriga</h1>
+  <form class="search" id="search" role="search">
+    <input id="q" type="search" placeholder="Search a place" autocomplete="off" aria-label="Search a place">
+    <button type="submit" aria-label="Search">Go</button>
+  </form>
+  <ul class="results" id="results" hidden></ul>
+
+  <div class="sec">
+    <h2>Surface</h2>
+    <div class="seg three" role="group" aria-label="Surface">
+      <button id="vDTM" aria-pressed="true">Bare earth<small>no trees</small></button>
+      <button id="vDSM" aria-pressed="false">With trees<small>surface</small></button>
+      <button id="vSW" aria-pressed="false">Swipe<small>compare</small></button>
+    </div>
+    <p class="hint" id="surfHint">Press <b>T</b> to flip between the two.</p>
+    <div class="seg two" role="group" aria-label="View">
+      <button id="d2" aria-pressed="true">2D map<small>plan view</small></button>
+      <button id="d3" aria-pressed="false">3D view<small>orbit</small></button>
+    </div>
+    <p class="hint" id="d3Hint" hidden>3D shows the area on screen. Drag to orbit, right-drag or Shift-drag to pan, scroll or pinch to zoom.</p>
+  </div>
+
+  <div class="sec">
+    <h2>Background</h2>
+    <div class="seg three" role="group" aria-label="Background">
+      <button data-base="none" aria-pressed="true">Relief<small>only</small></button>
+      <button data-base="map" aria-pressed="false">Map<small>streets</small></button>
+      <button data-base="sat" aria-pressed="false">Satellite<small>imagery</small></button>
+    </div>
+    <div class="rng"><span>Relief opacity</span><output id="opO"></output><input id="op" type="range" min="0" max="1" step="0.05" value="1"></div>
+  </div>
+
+  <div class="sec">
+    <h2>Relief rendering</h2>
+    <div class="chips" id="modes">
+      <button data-m="hs" aria-pressed="true">Hillshade</button>
+      <button data-m="multi" aria-pressed="false">Multi-light</button>
+      <button data-m="slope" aria-pressed="false">Slope</button>
+      <button data-m="lrm" aria-pressed="false">Local relief</button>
+      <button data-m="elev" aria-pressed="false">Elevation</button>
+      <button data-m="chm" aria-pressed="false" id="chmBtn">Canopy height</button>
+    </div>
+    <p class="hint" id="modeHint"></p>
+    <div class="rng" data-for="hs elev lrm"><span>Light direction</span><output id="azO"></output><input id="az" type="range" min="0" max="359" value="315"></div>
+    <div class="rng" data-for="hs elev lrm"><span>Sun height</span><output id="altO"></output><input id="alt" type="range" min="5" max="75" value="30"></div>
+    <div class="rng" data-for="hs multi slope elev lrm chm"><span>Vertical exaggeration</span><output id="exO"></output><input id="ex" type="range" min="1" max="10" step="0.5" value="2"></div>
+    <div class="rng" data-for="lrm"><span>Smoothing radius</span><output id="rO"></output><input id="r" type="range" min="2" max="40" value="12"></div>
+    <div class="rng" data-for="lrm"><span>Relief range</span><output id="rgO"></output><input id="rg" type="range" min="0.1" max="2" step="0.05" value="0.5"></div>
+  </div>
+
+  <div class="sec">
+    <h2>Data here</h2>
+    <div class="source" id="source"></div>
+    <div class="dl" id="dl" hidden><span id="dlText"></span><i><b id="dlBar"></b></i></div>
+  </div>
+</aside>
+
+<main class="stage" id="stage">
+  <canvas id="base" aria-hidden="true"></canvas>
+  <canvas id="relief" aria-label="Relief map"></canvas>
+  <canvas id="over" aria-hidden="true"></canvas>
+  <canvas id="gl" aria-label="3D terrain view" hidden></canvas>
+  <div class="ov badge" id="badge"></div>
+  <div class="ov tools">
+    <button id="zin" aria-label="Zoom in">+</button>
+    <button id="zout" aria-label="Zoom out">−</button>
+    <button id="home" class="txt" aria-label="Reset view">HOME</button>
+  </div>
+  <div class="ov read" id="read">Move over the map</div>
+  <div class="ov scale" id="scale"><span></span><i></i></div>
+  <div class="ov attrib" id="attrib"></div>
+  <div class="ov busy" id="busy" hidden></div>
+</main>
+</div>
+<script src="app.js" type="module"></script>
+</body>
+</html>
