@@ -580,7 +580,9 @@ const G3 = (() => {
 /* ---------- detailed sources: discovery, downloads ---------- */
 const sourceCache = new Map();
 let prepareT = 0, preparing = false;
-const fetchQ = []; let fetching = 0, fetchDone = 0, fetchTotal = 0, fetchErr = null;
+let fetchQ = [], fetching = 0, fetchDone = 0, fetchTotal = 0, fetchErr = null;
+const inFlight = new Set();
+const unitKey = u => `${u.coll}/${u.num}`;
 
 function viewBbox() {
   const r = res(), w = xToLon(V.mx - W / 2 * r), e = xToLon(V.mx + W / 2 * r), n = yToLat(V.my + H / 2 * r), s = yToLat(V.my - H / 2 * r);
@@ -628,10 +630,15 @@ async function prepare(force, zTile) {
     const j = await r.json();
     if (!r.ok) { fetchErr = j.error || `HTTP ${r.status}`; if (r.status === 401) detail.ready = false; ui(); return; }
     fetchErr = null;
-    prepared.push({ id, level, b: bbox });
-    let added = 0;
-    for (const u of j.units) if (!u.cached && !fetchQ.some(q => q.coll === u.coll && q.num === u.num)) { fetchQ.push(u); added++; }
-    if (added) { fetchTotal += added; }
+    const here = { id, level, b: bbox };
+    prepared.push(here);
+    // The newest view wins: its sheets (nearest the centre first) replace whatever was still queued.
+    // Sheets of a place left behind are dropped, and that place is listed again if you go back.
+    const wanted = j.units.filter(u => !u.cached && !inFlight.has(unitKey(u)));
+    const dropped = fetchQ.filter(q => !wanted.some(u => unitKey(u) === unitKey(q))).length;
+    fetchQ = wanted;
+    if (dropped) prepared.splice(0, prepared.length, here);
+    fetchDone = 0; fetchTotal = fetchQ.length + fetching;
     retryPending();
     runFetches(); ui();
   } catch (e) { fetchErr = e.message; ui(); }
@@ -640,13 +647,13 @@ async function prepare(force, zTile) {
 
 function runFetches() {
   while (fetching < 1 && fetchQ.length) {
-    const u = fetchQ.shift(); fetching++;
+    const u = fetchQ.shift(); fetching++; inFlight.add(unitKey(u));
     // A sheet that takes over 4 minutes is given up on, so one stuck download never blocks the rest.
     fetch(`/api/fetch?src=${detail.id}&coll=${encodeURIComponent(u.coll)}&num=${encodeURIComponent(u.num)}`, { method: 'POST', signal: AbortSignal.timeout(240000) })
       .then(async r => { if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || `HTTP ${r.status}`); } })
       .then(() => { fetchErr = null; })
       .catch(e => { fetchErr = `Could not download sheet ${u.num}: ${e.name === 'TimeoutError' ? 'it took too long; it will be tried again later' : e.message}`; })
-      .finally(() => { fetching--; fetchDone++; retryPending(); ui(); runFetches(); if (!fetching && !fetchQ.length) { fetchDone = fetchTotal = 0; ui(); } });
+      .finally(() => { fetching--; inFlight.delete(unitKey(u)); fetchDone = Math.min(fetchDone + 1, fetchTotal); retryPending(); ui(); runFetches(); if (!fetching && !fetchQ.length) { fetchDone = fetchTotal = 0; ui(); } });
   }
 }
 
