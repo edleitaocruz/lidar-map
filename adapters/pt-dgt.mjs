@@ -69,8 +69,17 @@ export default {
     if (await sheets.getJSON(`${c}/${num}/meta`)) return { cached: true };
     const item = await sheets.getJSON(`${c}/${num}/item`);
     if (!item) throw new Error('Unknown sheet: list the view first');
-    let bytes;
-    try { bytes = await dgt.download(item.href); } catch (e) { await remember(e); throw e; }
+    // Download links are single-use and expire, so ask for a fresh one right before downloading.
+    let bytes, err;
+    for (let attempt = 0; attempt < 2 && !bytes; attempt++) {
+      try {
+        const [lo, la] = fromPT((item.rect[0] + item.rect[2]) / 2, (item.rect[1] + item.rect[3]) / 2), d = 0.0005;
+        const fresh = (await dgt.search(c, [lo - d, la - d, lo + d, la + d])).find(it => it.num === num);
+        if (!fresh) throw new Error(`Sheet ${num} is no longer listed by DGT`);
+        bytes = await dgt.download(fresh.href);
+      } catch (e) { err = e; if (!e.retryable) break; }
+    }
+    if (!bytes) { await remember(err); throw err; }
     const t = readTiff(bytes);
     const nbx = Math.ceil(t.w / BLOCK), nby = Math.ceil(t.h / BLOCK);
     const writes = [];

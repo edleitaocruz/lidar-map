@@ -553,7 +553,7 @@ async function prepare(force) {
 }
 
 function runFetches() {
-  while (fetching < 2 && fetchQ.length) {
+  while (fetching < 1 && fetchQ.length) {
     const u = fetchQ.shift(); fetching++;
     fetch(`/api/fetch?src=${detail.id}&coll=${encodeURIComponent(u.coll)}&num=${encodeURIComponent(u.num)}`, { method: 'POST' })
       .then(async r => { if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || `HTTP ${r.status}`); } })
