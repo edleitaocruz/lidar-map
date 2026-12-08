@@ -110,9 +110,13 @@ function trimCache() {
 }
 
 let arriveT = 0;
+let loading = false, lastArrDraw = 0;
 function tileArrived() {
   if (S.d3) { clearTimeout(arriveT); arriveT = setTimeout(() => G3.rebuild(true), 700); return; }
-  draw();
+  // While tiles stream in, redraw at most ~3 times a second and at lower resolution, then once in full.
+  loading = true; clearTimeout(arriveT);
+  arriveT = setTimeout(() => { loading = false; draw(); }, 450);
+  if (performance.now() - lastArrDraw > 320) { lastArrDraw = performance.now(); draw(); }
 }
 
 /* ---------- mosaics: tiles of one level stitched into one array ---------- */
@@ -408,7 +412,7 @@ function paint() {
   if (!W || !H) return;
   const r = res(), wx0 = V.mx - W / 2 * r, wy0 = V.my + H / 2 * r;
   cBase.setTransform(DPR, 0, 0, DPR, 0, 0); drawBase(cBase, W, H, wx0, wy0, r);
-  const qFull = Math.min(DPR, Math.sqrt(2.2e6 / (W * H))), q = interacting ? Math.min(qFull, Math.sqrt(0.5e6 / (W * H))) : qFull;
+  const qFull = Math.min(DPR, Math.sqrt(2.2e6 / (W * H))), q = interacting || loading ? Math.min(qFull, Math.sqrt(0.6e6 / (W * H))) : qFull;
   const ow = Math.max(1, Math.round(W * q)), oh = Math.max(1, Math.round(H * q));
   if (off.width !== ow || off.height !== oh) { off.width = ow; off.height = oh; }
   const img = cOff.createImageData(ow, oh);
@@ -664,7 +668,10 @@ function placeName(r) {
   if (second === main) second = '';
   return second ? `${main}, ${second}` : main;
 }
+let searching = false;
 async function updateTitle() {
+  // Searches share the geocoder's one-request-a-second budget: never make them wait behind a title lookup.
+  if (searching || document.activeElement === $('#q')) return;
   if (titleLock) {
     const d = Math.hypot(V.mx - titleLock.mx, V.my - titleLock.my) / res();
     if (d < Math.max(W, H) / 2 && Math.abs(V.z - titleLock.z) < 3) return;
@@ -684,9 +691,14 @@ function setTitle(t) { $('#title').textContent = t; document.title = `${t} · LI
 
 /* Place search: Photon (fuzzy, as-you-type, biased to the area on screen) plus Nominatim, merged. */
 const KIND = { village: 'village', hamlet: 'hamlet', town: 'town', city: 'city', locality: 'locality', isolated_dwelling: 'farmstead', suburb: 'district', neighbourhood: 'neighbourhood', peak: 'peak', hill: 'hill', valley: 'valley', ridge: 'ridge', water: 'water', river: 'river', stream: 'stream', archaeological_site: 'archaeological site', ruins: 'ruins', castle: 'castle', municipality: 'municipality', administrative: 'area', county: 'county', state: 'region' };
+let photonCtl = null;
 async function photonSearch(q, limit = 8) {
   const lat = yToLat(V.my).toFixed(4), lon = xToLon(V.mx).toFixed(4);
-  const r = await fetch(`${CFG.photon}/api/?q=${encodeURIComponent(q)}&limit=${limit}&lat=${lat}&lon=${lon}&location_bias_scale=0.2&zoom=${Math.round(clamp(V.z - 4, 6, 14))}`);
+  if (photonCtl) photonCtl.abort();
+  const ctl = photonCtl = new AbortController(), timer = setTimeout(() => ctl.abort(), 5000);
+  let r;
+  try { r = await fetch(`${CFG.photon}/api/?q=${encodeURIComponent(q)}&limit=${limit}&lat=${lat}&lon=${lon}&location_bias_scale=0.2&zoom=${Math.round(clamp(V.z - 4, 6, 14))}`, { signal: ctl.signal }); }
+  finally { clearTimeout(timer); }
   if (!r.ok) throw new Error('photon ' + r.status);
   return ((await r.json()).features || []).map(f => {
     const p = f.properties || {}, [lon2, lat2] = f.geometry.coordinates, ex = p.extent;
@@ -715,22 +727,37 @@ function showPlaces(list, note) {
   el.innerHTML = list.map((p, i) => `<li><button data-i="${i}"><b>${esc(p.name)}</b>${p.kind ? ` <span class="kind">${esc(p.kind)}</span>` : ''}<small>${esc(p.detail)}</small></button></li>`).join('');
   el.querySelectorAll('button[data-i]').forEach(b => b.onclick = () => { goTo(found[+b.dataset.i]); el.hidden = true; });
 }
+const fold = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+/** Instant matches among the place names already loaded for the map (no network). */
+function localPlaces(q) {
+  const f = fold(q), cx = V.mx, cy = V.my, out = [];
+  for (const t of lblTiles.values()) if (t.st === 'ok') for (const p of t.items) {
+    const n = fold(p.name); if (!n.includes(f)) continue;
+    out.push({ name: p.name, detail: 'near the map view', kind: KIND[p.kind] || p.kind, lat: yToLat(p.my), lon: xToLon(p.mx), bbox: null, region: '', d: Math.hypot(p.mx - cx, p.my - cy) + (n.startsWith(f) ? 0 : 5e4) });
+  }
+  return out.sort((a, b) => a.d - b.d).slice(0, 5);
+}
 async function runSearch(q, full) {
-  const seq = ++searchSeq;
-  if (full) showPlaces([], 'Searching…');
-  const jobs = [photonSearch(q).catch(() => [])];
-  if (full) jobs.push(nominatimSearch(q).catch(() => []));
+  const seq = ++searchSeq, local = localPlaces(q);
+  showPlaces(local, full ? 'Searching…' : 'Looking for suggestions…');
+  if (local.length) $('#results').insertAdjacentHTML('beforeend', `<li><button disabled>${full ? 'Searching everywhere…' : 'Looking for more…'}</button></li>`);
+  searching = true;
+  const jobs = [photonSearch(q).catch(() => null)];
+  if (full) jobs.push(nominatimSearch(q).catch(() => null));
   const lists = await Promise.all(jobs);
+  searching = false;
   if (seq !== searchSeq) return;
-  const merged = mergePlaces(lists);
-  if (merged.length || full) showPlaces(merged, 'No places found. Try a nearby town or another spelling.');
+  const failed = lists.every(l => l === null);
+  const merged = mergePlaces([local, ...lists.map(l => l || [])]);
+  showPlaces(merged, failed ? (full ? 'The search services are not answering right now. Try again in a moment.' : 'No suggestions yet. Press Enter to search everywhere.') : 'No places found. Try a nearby town or another spelling.');
+  if (!full && merged.length) $('#results').insertAdjacentHTML('beforeend', `<li><button disabled>Not there? Press Enter to search everywhere.</button></li>`);
 }
 let typeT = 0;
 $('#q').addEventListener('input', () => {
   clearTimeout(typeT);
   const q = $('#q').value.trim();
-  if (q.length < 3) { $('#results').hidden = true; return; }
-  typeT = setTimeout(() => runSearch(q, false), 300);
+  if (q.length < 2) { $('#results').hidden = true; return; }
+  typeT = setTimeout(() => runSearch(q, false), 220);
 });
 $('#q').addEventListener('keydown', e => { if (e.key === 'ArrowDown') { const b = $('#results button[data-i]'); if (b) { e.preventDefault(); b.focus(); } } if (e.key === 'Escape') $('#results').hidden = true; });
 $('#results').addEventListener('keydown', e => {
