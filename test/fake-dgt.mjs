@@ -91,7 +91,14 @@ export function start() {
     if (host === 'localhost' && url.pathname === '/dgt-be/v1/search' && req.method === 'POST') {
       if (ck.cdd_session !== 'valid') return send(401, '{"error":"unauthorized"}');
       stats.searches++;
-      const q = JSON.parse(await body(req)), [w, s, e, n] = q.bbox, coll = (q.collections || ['MDT-50cm'])[0];
+      const q = JSON.parse(await body(req));
+      let w, s, e, n, coll, good = false;
+      if (q.filter) {
+        const parts = q.filter.op === 'and' ? q.filter.args : [q.filter];
+        const ring = parts.find(p => p.op === 'intersects').args[1].coordinates[0];
+        [w, s, e, n] = [Math.min(...ring.map(p => p[0])), Math.min(...ring.map(p => p[1])), Math.max(...ring.map(p => p[0])), Math.max(...ring.map(p => p[1]))];
+        coll = (parts.find(p => p.op === 'eq') || { args: [0, 'MDT-50cm'] }).args[1]; good = true;
+      } else { [w, s, e, n] = q.bbox; coll = (q.collections || ['MDT-50cm'])[0]; }
       const feats = [];
       for (let ei = 200 + AREA.e0 / 1000; ei < 200 + AREA.e1 / 1000; ei++) for (let ni = 301 + AREA.n0 / 1000; ni <= 300 + AREA.n1 / 1000; ni++) {
         const b = sheetBox(ei, ni), ring = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]].map(([x, y]) => fromPT(x, y));
@@ -100,7 +107,7 @@ export function start() {
         const id = `${coll}-${ei}${ni}-07-2024`;
         for (const version of [1, 2]) {
         const token = Math.random().toString(16).slice(2) + Date.now().toString(16);
-        tokens.set(token, { coll, id, t: Date.now(), gone: version === 1 });
+        tokens.set(token, { coll, id, t: Date.now(), gone: version === 1 || !good });
         feats.push({ type: 'Feature', id, collection: coll, bbox: b, geometry: { type: 'Polygon', coordinates: [ring] }, properties: { version, datetime: '2024-07-01T00:00:00Z' }, assets: { data: { href: `${MAIN}/dgt-be/v1/download/${token}`, type: 'image/tiff; application=geotiff' } }, links: [{ rel: 'self', href: `${MAIN}/dgt-be/v1/collections/${coll}/items/${id}` }] });
         }
       }

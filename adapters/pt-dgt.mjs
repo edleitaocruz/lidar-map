@@ -48,6 +48,8 @@ export default {
       let items;
       try { items = await dgt.search(c, bbox); }
       catch (e) { await remember(e); throw e; }
+      // Search lists every version of a sheet, newest first: keep one entry per sheet.
+      const seenNum = new Set(); items = items.filter(it => !seenNum.has(it.num) && seenNum.add(it.num));
       await indexSearch(c, bbox, items);
       const sheets = await getStoreFor('sheets');
       for (const it of items) {
