@@ -160,7 +160,8 @@ export default {
     if (z < this.minZoom) return { status: 'outside' };
     const rect = bboxToPT(tileBounds(z, x, y)), sheets = await getStoreFor('sheets');
     const list = [], cF = coll(surf, '50cm');
-    if (z >= 16) {
+    // Loaded 50 cm sheets are used from zoom 15, so a whole area (e.g. its 3D shape) can come from them.
+    if (z >= 15) {
       const idx = await readIndex(cF, rect);
       for (const [num, r] of Object.entries(idx.sheets)) if (intersects(r, rect)) { const m = await sheets.getJSON(`${cF}/${num}/meta`); if (m) list.push({ c: cF, num, m }); }
     }

@@ -191,7 +191,8 @@ function sampleMosaic(m, mx, my, bilinear) {
   return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
 }
 
-const detailUsable = () => !!(detail && detail.ready && V.z >= detail.minZoom - 0.5);
+// In 3D of a loaded area the detail is used however far out the map was zoomed.
+const detailUsable = () => !!(detail && detail.ready && (V.z >= detail.minZoom - 0.5 || (S.d3 && G3.region()?.polys)));
 /** Sharpest detailed zoom worth asking for: full detail inside loaded areas, 2 m level elsewhere. */
 const COARSE_MAX = 16;
 function detailMaxZoom(x0, y0, x1, y1) {
@@ -210,7 +211,7 @@ function buildGrid(surf, ow, oh, wx0, wy0, ws, opt = {}) {
   const g = opt.detailOnly ? null : mosaic('g', 'g', kG, wx0, y1, x1, wy0, request, CFG.global.maxZoom);
   let d = null;
   if (detailUsable() && detail.surfaces.includes(surf)) {
-    const dMax = detailMaxZoom(wx0, y1, x1, wy0), kD = clamp(lvl(dMax), detail.minZoom, dMax);
+    const dMax = detailMaxZoom(wx0, y1, x1, wy0), kD = clamp(Math.max(lvl(dMax), opt.minDetail || 0), detail.minZoom, dMax);
     d = mosaic(detail.id, surf, kD, wx0, y1, x1, wy0, request, dMax, detail.minZoom);
   }
   const out = new Float32Array(ow * oh);
@@ -362,15 +363,15 @@ function plan() {
 }
 
 /** Renders the relief for a box into an RGBA buffer of ow×oh. */
-function renderRelief(d, ow, oh, wx0, wy0, ws, split = null, levelWs = ws) {
+function renderRelief(d, ow, oh, wx0, wy0, ws, split = null, levelWs = ws, gopt = {}) {
   const p = plan(), lat = yToLat(wy0 - oh * ws / 2), res = ws * Math.cos(lat * D2R);
-  const grid = (s, o = {}) => buildGrid(s === 'g' ? 'dtm' : s, ow, oh, wx0, wy0, ws, { levelWs, ...o });
+  const grid = (s, o = {}) => buildGrid(s === 'g' ? 'dtm' : s, ow, oh, wx0, wy0, ws, { levelWs, ...gopt, ...o });
   const one = (s, from, to) => {
     if (HORIZON[p.mode]) {
       // The horizon search looks past the edges, so the grid is built with a margin and cropped after.
       const rpx = clamp(Math.round(S.hr / res), 3, 64), pad = rpx;
       const pw = ow + 2 * pad, ph = oh + 2 * pad;
-      const zp = buildGrid(s === 'g' ? 'dtm' : s, pw, ph, wx0 - pad * ws, wy0 + pad * ws, ws, { levelWs });
+      const zp = buildGrid(s === 'g' ? 'dtm' : s, pw, ph, wx0 - pad * ws, wy0 + pad * ws, ws, { levelWs, ...gopt });
       const fp = horizonField(zp, pw, ph, res, rpx, p.mode === 'svf' ? 'svf' : p.mode === 'rrim' ? 'rrim' : S.opn);
       const z = new Float32Array(ow * oh), field = new Float32Array(ow * oh);
       for (let r = 0; r < oh; r++) { const o = (r + pad) * pw + pad; z.set(zp.subarray(o, o + ow), r * ow); field.set(fp.subarray(o, o + ow), r * ow); }
@@ -579,14 +580,46 @@ const G3 = (() => {
     tex = gl.createTexture();
     return true;
   }
+  /* For a loaded area, shape and surface both come only from its 50 cm sheets, at one tile level (16, or 15
+     for big areas, so the tiles fit the browser's tile memory). Never the 30 m global terrain: mixing the two
+     leaves steps between squares. Missing pieces stay open until they arrive. */
+  function areaOpts() {
+    if (!reg || !reg.polys) return {};
+    const k = Math.max(reg.ww, reg.wh) / (WORLD / 2 ** 16) <= 16 ? 16 : 15;
+    return { minDetail: k, detailOnly: true, levelWs: resAt(k) };
+  }
+  /** Asks for the area's tiles and waits (with progress) until they are in, so the model is built once, complete. */
+  async function waitTiles() {
+    const o = areaOpts(); if (!o.minDetail || !detail) return;
+    const k = o.minDetail, n = 2 ** k, tw = WORLD / n, surf = meshSurface(), boxes = reg.polys.map(boxOf);
+    const tx0 = Math.floor((reg.wx0 + HALF) / tw), tx1 = Math.floor((reg.wx0 + reg.ww + HALF) / tw);
+    const ty0 = Math.floor((HALF - reg.wy0) / tw), ty1 = Math.floor((HALF - (reg.wy0 - reg.wh)) / tw);
+    const cx = (tx0 + tx1) / 2, cy = (ty0 + ty1) / 2, t0 = performance.now();
+    busy(true, 'Loading the area’s terrain…');
+    try {
+      while (S.d3 && performance.now() - t0 < 120000) {
+        let wait = 0, total = 0;
+        for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+          const x0 = tx * tw - HALF, y1 = HALF - ty * tw;
+          if (!boxes.some(b => b[0] < x0 + tw && b[2] > x0 && b[1] < y1 && b[3] > y1 - tw)) continue;
+          total++;
+          const t = want(detail.id, surf, k, tx, ty, Math.hypot(tx - cx, ty - cy));
+          if (!t || t.st === 'loading') wait++;
+        }
+        if (!wait) break;
+        $('#busy').textContent = `Loading the area’s terrain… ${Math.floor((1 - wait / total) * 100)}%`;
+        await new Promise(r => setTimeout(r, 500));
+      }
+    } finally { busy(false); }
+  }
   function meshSurface() { const p = plan(); return p.mode === 'chm' ? 'dsm' : p.main === 'g' ? 'dtm' : p.main; }
   function buildMesh() {
     const { wx0, wy0, ww, wh } = reg, lat = yToLat(wy0 - wh / 2), gs = Math.cos(lat * D2R);
     const step = Math.max(ww, wh) / (reg.polys && !BUDGET.phone ? 1279 : 899), nx = Math.max(2, Math.round(ww / step) + 1), ny = Math.max(2, Math.round(wh / step) + 1);
-    const z = buildGrid(meshSurface(), nx, ny, wx0 - step / 2, wy0 + step / 2, step);
+    const z = buildGrid(meshSurface(), nx, ny, wx0 - step / 2, wy0 + step / 2, step, areaOpts());
     // For an area, only the ground inside its squares is kept: the model is cut to the area's shape.
     const keep = new Uint8Array(nx * ny).fill(1);
-    if (reg.polys) for (let j = 0, q = 0; j < ny; j++) for (let i = 0; i < nx; i++, q++) keep[q] = inPolys(reg.polys, wx0 + i * step, wy0 - j * step) ? 1 : 0;
+    if (reg.polys) for (let j = 0, q = 0; j < ny; j++) for (let i = 0; i < nx; i++, q++) keep[q] = inPolys(reg.polys, wx0 + i * step, wy0 - j * step) && z[q] === z[q] ? 1 : 0;
     let zmin = Infinity; for (let q = 0; q < z.length; q++) if (keep[q] && z[q] < zmin) zmin = z[q]; if (!isFinite(zmin)) zmin = 0;
     const [lo, hi] = range(reg.polys ? z.filter((v, q) => keep[q]) : z);
     const pos = new Float32Array(nx * ny * 3), uv = new Float32Array(nx * ny * 2), sx = ww * gs, sy = wh * gs;
@@ -616,7 +649,7 @@ const G3 = (() => {
     const ws = Math.max(ww, wh) / maxT, tw = Math.max(1, Math.round(ww / ws)), th = Math.max(1, Math.round(wh / ws));
     const cv = document.createElement('canvas'); cv.width = tw; cv.height = th; const cx = cv.getContext('2d');
     const rel = document.createElement('canvas'); rel.width = tw; rel.height = th; const rx = rel.getContext('2d');
-    const img = rx.createImageData(tw, th); renderRelief(img.data, tw, th, wx0, wy0, ws, null); rx.putImageData(img, 0, 0);
+    const ao = areaOpts(), img = rx.createImageData(tw, th); renderRelief(img.data, tw, th, wx0, wy0, ws, null, ao.levelWs || ws, ao); rx.putImageData(img, 0, 0);
     drawBase(cx, tw, th, wx0, wy0, ws);
     cx.globalAlpha = S.base === 'none' ? 1 : S.op; cx.drawImage(rel, 0, 0); cx.globalAlpha = 1;
     if (S.labels && S.base !== 'map') drawLabels(cx, tw, th, wx0, wy0, ws, Math.max(1.5, tw / 800));
@@ -652,7 +685,7 @@ const G3 = (() => {
       const b = boxOf(a.polys.flat()), m = Math.max(b[2] - b[0], b[3] - b[1]) * 0.01;
       reg = { wx0: b[0] - m, wy0: b[3] + m, ww: b[2] - b[0] + 2 * m, wh: b[3] - b[1] + 2 * m, polys: a.polys, name: a.name };
     } else { const r = res(); reg = { wx0: V.mx - W / 2 * r, wy0: V.my + H / 2 * r, ww: W * r, wh: H * r }; }
-    resize(); await rebuild(false); schedulePrepare(true); return true;
+    resize(); await waitTiles(); await rebuild(false); schedulePrepare(true); return true;
   }
   function resize() { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
