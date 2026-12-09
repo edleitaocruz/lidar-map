@@ -155,3 +155,16 @@ button.wide.alt:disabled{opacity:.45;cursor:not-allowed}
 .pinbar .pinmove:hover,.pinbar .pinmove[aria-pressed=true]{background:var(--acc);color:var(--accInk)}
 .pinbar .pinremove{color:var(--danger);border-color:var(--danger)}
 .pinbar .pinremove:hover{background:var(--danger);color:#fff}
+/* Collapsible panel */
+.traybtn{left:0;top:50%;transform:translateY(-50%);width:28px;height:64px;border:0;border-radius:0 10px 10px 0;background:rgba(16,19,17,.82);color:#e9e4d8;cursor:pointer;padding:0;display:grid;place-items:center;z-index:4}
+.traybtn:hover{background:var(--acc);color:var(--accInk)}
+.traybtn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.app.collapsed .traybtn svg{transform:rotate(180deg)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.app.collapsed{grid-template-columns:minmax(0,1fr)}
+.app.collapsed .tray{display:none}
+@media(max-width:760px){
+  .traybtn{top:auto;bottom:12px;left:50%;transform:translateX(-50%) rotate(-90deg);height:56px}
+  .app.collapsed{grid-template-rows:100dvh}
+  .app.collapsed .stage{height:100dvh}
+}

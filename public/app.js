@@ -1506,6 +1506,17 @@ $('#clean50').onclick = e => clean('unused50', e.currentTarget);
 $('#clean2m').onclick = e => clean('all2m', e.currentTarget);
 function lblUi() { $('#lblStat').hidden = !lblErr; $('#lblStat').textContent = lblErr ? `Place names could not load just now (${lblErr}). Trying again in a moment.` : ''; }
 
+/* Collapsible panel (button on the map's left edge, or [ ) */
+function setTray(open) {
+  $('.app').classList.toggle('collapsed', !open);
+  $('#trayBtn').setAttribute('aria-expanded', open);
+  $('#trayBtn').title = open ? 'Hide the panel ( [ )' : 'Show the panel ( [ )';
+  $('#trayBtn .sr').textContent = open ? 'Hide the panel' : 'Show the panel';
+  try { localStorage.setItem('lidar-tray', open ? '1' : '0'); } catch {}
+}
+$('#trayBtn').onclick = () => setTray($('.app').classList.contains('collapsed'));
+try { if (localStorage.getItem('lidar-tray') === '0') setTray(false); } catch {}
+
 /* Full screen (button or F) */
 function toggleFs() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -1542,7 +1553,7 @@ $('.tabs').addEventListener('keydown', e => {
 });
 try { const t = localStorage.getItem('lidar-tab'); if (t) showTab(t); } catch {}
 $('#opPos').onclick = () => { S.opn = 'pos'; after(); }; $('#opNeg').onclick = () => { S.opn = 'neg'; after(); };
-$('#pinBtn').onclick = $('#pinTool').onclick = () => { showTab('area'); if (S.d3) { S.d3 = false; ui(); draw(); } setPinning(!AR.pinning); };
+$('#pinBtn').onclick = $('#pinTool').onclick = () => { showTab('area'); setTray(true); if (S.d3) { S.d3 = false; ui(); draw(); } setPinning(!AR.pinning); };
 $('#pinCancel').onclick = () => setPinning(false);
 $('#areaMove').onclick = () => setPinning(!AR.pinning);
 $('#areaClear').onclick = () => { AR.pin = null; AR.data = null; AR.id = null; AR.name = ''; AR.seq++; invalidateBoxes(); ui(); draw(); };
@@ -1590,6 +1601,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && AR.pinning) { setPinning(false); return; }
   if (e.key === 'Escape' && !$('#settings').hidden) { setSettings(false); return; }
   if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) { toggleFs(); return; }
+  if (e.key === '[') { setTray($('.app').classList.contains('collapsed')); return; }
   if (e.key === 'p' || e.key === 'P') { S.pin = !S.pin; ui(); S.d3 ? G3.render() : draw(); return; }
   if (e.key === 'g' || e.key === 'G') { S.grid = !S.grid; $('#grid').checked = S.grid; after(); return; }
   if (e.key === 't' || e.key === 'T') { const a = surfacesHere(); if (a.includes('dsm') && a.includes('dtm')) setSurf(S.surf === 'dsm' ? 'dtm' : 'dsm'); }
