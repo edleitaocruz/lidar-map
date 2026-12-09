@@ -591,6 +591,12 @@ function paintOver() {
     if (x > 110) cOver.fillText('Bare earth', x - 82, H - 80);
     if (W - x > 90) cOver.fillText('With trees', x + 12, H - 80);
   }
+  if (here) {
+    // You are here: blue dot, with a faint circle for how precise the position is.
+    const [x, y] = toScr(here.mx, here.my), rr = here.acc / (res() * Math.cos(yToLat(here.my) * D2R));
+    if (rr > 12 && rr < Math.max(W, H)) { cOver.fillStyle = 'rgba(66,133,244,0.12)'; cOver.strokeStyle = 'rgba(66,133,244,0.45)'; cOver.lineWidth = 1; cOver.beginPath(); cOver.arc(x, y, rr, 0, 7); cOver.fill(); cOver.stroke(); }
+    cOver.fillStyle = '#4285f4'; cOver.strokeStyle = '#fff'; cOver.lineWidth = 2.5; cOver.beginPath(); cOver.arc(x, y, 6.5, 0, 7); cOver.fill(); cOver.stroke();
+  }
   if (marker) {
     const [x, y] = toScr(marker.mx, marker.my);
     cOver.strokeStyle = '#fff'; cOver.lineWidth = 2; cOver.beginPath(); cOver.arc(x, y, 7, 0, 7); cOver.stroke();
@@ -1582,7 +1588,27 @@ $('#zout').onclick = () => (S.d3 ? G3.zoom(1.4) : setZoom(V.z - 1));
 $('#home').onclick = () => {
   if (S.d3) return G3.home();
   const la = areas.find(a => a.id === landing); if (la) return openArea(la);
-  V.mx = lonToX(CFG.home.lon); V.my = latToY(CFG.home.lat); V.z = CFG.home.z; marker = null; titleLock = null; draw(); idle(); };
+  goHere();
+};
+
+/* Where the device is: the start and HOME when no area is starred. Falls back to the default place. */
+let here = null;                 // { mx, my, acc } of the device, drawn as a blue dot
+function goDefault() { V.mx = lonToX(CFG.home.lon); V.my = latToY(CFG.home.lat); V.z = CFG.home.z; marker = null; titleLock = null; draw(); idle(); }
+function goHere() {
+  if (!navigator.geolocation) return goDefault();
+  navigator.geolocation.getCurrentPosition(pos => {
+    const { latitude: la, longitude: lo, accuracy: acc } = pos.coords;
+    here = { mx: lonToX(lo), my: latToY(la), acc };
+    V.mx = here.mx; V.my = here.my; marker = null; titleLock = null;
+    // Closer when the position is precise; wider when it is only roughly known (Wi-Fi or network).
+    V.z = acc < 200 ? 16 : acc < 2000 ? 14 : acc < 20000 ? 12 : 10;
+    if (S.d3) { S.d3 = false; ui(); }
+    draw(); idle();
+  }, err => {
+    alertNote(err.code === 1 ? 'Location not allowed, so the map opened on the default place. Star a saved area (★) to open there instead.' : 'Your location could not be found, so the map opened on the default place.');
+    goDefault();
+  }, { enableHighAccuracy: false, timeout: 12000, maximumAge: 10 * 60 * 1000 });
+}
 
 /* ---------- 2D pointer ---------- */
 const pts = new Map(); let swiping = false, pinch0 = null, tap = null;
@@ -1650,5 +1676,5 @@ window.__lidar = { G3 };   // for tests
   new ResizeObserver(resize).observe($('#stage'));
   ui(); resize(); idle();
   // Opened without a place in the link: go to the landing area, if one is chosen.
-  refreshAreas().then(() => { const la = !m && areas.find(a => a.id === landing); if (la) openArea(la); });
+  refreshAreas().then(() => { if (m) return; const la = areas.find(a => a.id === landing); if (la) openArea(la); else goHere(); });
 }
