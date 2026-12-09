@@ -28,6 +28,13 @@
   </header>
 
   <section class="panel" id="p-area" role="tabpanel" aria-labelledby="tab-area">
+  <div class="sec" id="quickSec">
+    <h2>Quick look <small>2 m</small></h2>
+    <p class="hint">Coarser LiDAR for everything on screen, to scout before pinning a 50 cm area. Nothing at 2 m downloads unless you ask.</p>
+    <button id="load2m" class="wide alt">Load 2 m terrain for this screen</button>
+    <p class="hint" id="q2Hint"></p>
+  </div>
+
   <div class="sec" id="areaSec">
     <h2>Detailed area <small>50 cm</small></h2>
     <div id="areaOff" class="hint"></div>
@@ -53,13 +60,6 @@
     <ul class="areas" id="areaList"></ul>
     <p class="hint" id="landHint" hidden>★ marks the area the app opens on (and HOME goes to). Click a star to choose it.</p>
     <p class="hint" id="budgetHint"></p>
-  </div>
-
-  <div class="sec" id="quickSec">
-    <h2>Quick look <small>2 m</small></h2>
-    <p class="hint">Coarser LiDAR for everything on screen, to scout before pinning a 50 cm area. Nothing at 2 m downloads unless you ask.</p>
-    <button id="load2m" class="wide alt">Load 2 m terrain for this screen</button>
-    <p class="hint" id="q2Hint"></p>
   </div>
 
   <div class="sec">
@@ -128,6 +128,8 @@
       <button id="opNeg" aria-pressed="false">Negative<small>ditches, pits, hollows</small></button>
     </div>
     <div class="rng" data-for="svf open rrim"><span>Search radius</span><output id="hrO"></output><input id="hr" type="range" min="2" max="60" value="10"></div>
+    <div class="rng" data-for="svf"><span>Depth</span><output id="depO"></output><input id="dep" type="range" min="0" max="100" step="5" value="60" aria-describedby="depHint"></div>
+    <p class="hint" id="depHint" data-for="svf">Darkens ground that sits lower than the land around it (valleys, rivers), like a black-and-white photograph. 0 = plain sky-view.</p>
     <div class="rng" data-for="hs multi slope elev lrm chm svf open rrim"><span>Vertical exaggeration</span><output id="exO"></output><input id="ex" type="range" min="1" max="10" step="0.5" value="1"></div>
     <div class="rng" data-for="lrm"><span>Smoothing radius</span><output id="rO"></output><input id="r" type="range" min="2" max="40" value="12"></div>
     <div class="rng" data-for="lrm"><span>Relief range</span><output id="rgO"></output><input id="rg" type="range" min="0.1" max="2" step="0.05" value="0.5"></div>

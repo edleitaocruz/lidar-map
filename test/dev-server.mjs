@@ -37,6 +37,15 @@ function rgbPNG(w, h, fn, alpha = false) {
 }
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+// Smooth hills, plus (around 40.3 N, 8.2 W) a deep valley with a flat river floor and small banks, for the relief modes.
+function fakeGround(lo, la) {
+  let v = 90 + 60 * Math.sin(lo * 40) * Math.cos(la * 35);
+  if (lo > -8.35 && lo < -8.05 && la > 40.2 && la < 40.4) {
+    const d = Math.abs(la - 40.3 - 0.01 * Math.sin(lo * 60)) * 111000;
+    v += -70 * Math.exp(-((Math.max(0, d - 60) / 450) ** 2)) + 1.2 * Math.sin(lo * 9000) * Math.sin(la * 7000);
+  }
+  return v;
+}
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost:8888');
   const cors = { 'Access-Control-Allow-Origin': '*' };
@@ -44,7 +53,7 @@ http.createServer(async (req, res) => {
   let m = /^\/fake\/global\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(url.pathname);
   if (m) {
     const [z, x, y] = m.slice(1).map(Number), out = new Float32Array(65536);
-    for (let r = 0; r < 256; r++) for (let c = 0; c < 256; c++) { const [lo, la] = tileToLonLat(z, x + (c + 0.5) / 256, y + (r + 0.5) / 256); out[r * 256 + c] = 90 + 60 * Math.sin(lo * 40) * Math.cos(la * 35); }
+    for (let r = 0; r < 256; r++) for (let c = 0; c < 256; c++) { const [lo, la] = tileToLonLat(z, x + (c + 0.5) / 256, y + (r + 0.5) / 256); out[r * 256 + c] = fakeGround(lo, la); }
     res.writeHead(200, { 'Content-Type': 'image/png', ...cors }); return res.end(terrariumPNG(out));
   }
   m = /^\/fake\/(map|sat)\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(url.pathname);

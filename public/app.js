@@ -29,7 +29,7 @@ const yToLat = y => (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) / D2R;
 const resAt = z => WORLD / (256 * 2 ** z);
 
 /* ---------- state ---------- */
-const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', base: 'none', op: 1, d3: false, swX: 0.5, lab2: true, lab3: false, grid2: true, grid3: false, pin2: true, pin3: true, light: 'custom' };
+const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', dep: 60, base: 'none', op: 1, d3: false, swX: 0.5, lab2: true, lab3: false, grid2: true, grid3: false, pin2: true, pin3: true, light: 'custom' };
 // Place names and area squares have their own on/off in 2D and in 3D (off by default in 3D, for a clean model).
 Object.defineProperties(S, {
   labels: { get: () => (S.d3 ? S.lab3 : S.lab2), set: v => { if (S.d3) S.lab3 = v; else S.lab2 = v; } },
@@ -258,6 +258,29 @@ function lrmField(z, w, h, rad) {
   }
   return out;
 }
+/** How low each pixel sits against the ground about 250 m around, 0 (deep) to 1 (high), 0.5 level.
+ *  Worked out on a coarse grid over a wider box, so it doesn't change as you pan or zoom. */
+const DEPTH_M = 250, DEPTH_RANGE_M = 40;
+function depthField(surf, ow, oh, wx0, wy0, ws, levelWs, gopt) {
+  const k = Math.cos(yToLat(wy0 - oh * ws / 2) * D2R), R = DEPTH_M / k, wc = Math.max(ws, R / 14);
+  const cw = Math.ceil((ow * ws + 2 * R) / wc) + 1, ch = Math.ceil((oh * ws + 2 * R) / wc) + 1;
+  if (cw * ch > 4e6) return null;
+  const x0 = wx0 - R, y0 = wy0 + R;
+  const g = buildGrid(surf, cw, ch, x0, y0, wc, { ...gopt, levelWs: Math.max(levelWs, wc) });
+  const lr = lrmField(g, cw, ch, Math.max(1, Math.round(R / wc)));
+  const out = new Float32Array(ow * oh), span = DEPTH_RANGE_M;
+  for (let r = 0; r < oh; r++) {
+    const fy = (y0 - (wy0 - (r + 0.5) * ws)) / wc - 0.5, j = clamp(Math.floor(fy), 0, ch - 2), v = clamp(fy - j, 0, 1);
+    for (let c = 0; c < ow; c++) {
+      const fx = (wx0 + (c + 0.5) * ws - x0) / wc - 0.5, i = clamp(Math.floor(fx), 0, cw - 2), u = clamp(fx - i, 0, 1);
+      const a = lr[j * cw + i], b = lr[j * cw + i + 1], cc = lr[(j + 1) * cw + i], dd = lr[(j + 1) * cw + i + 1];
+      const val = a === a && b === b && cc === cc && dd === dd ? (a * (1 - u) + b * u) * (1 - v) + (cc * (1 - u) + dd * u) * v : a;
+      out[r * ow + c] = val === val ? clamp(0.5 + val / span, 0, 1) : NaN;
+    }
+  }
+  return out;
+}
+
 /** Horizon angles in 8 directions out to rpx pixels (samples spaced wider with distance).
  *  want 'svf': sky-view factor (0..1); 'pos' / 'neg': openness in degrees; 'rrim': (pos − neg) / 2 in degrees. */
 const HZ_DIRS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
@@ -346,7 +369,9 @@ function shadeGrid(d, w, h, from, to, z, mode, res, other, field, lohi) {
         R *= s; G *= s; B *= s;
       } else if (mode === 'svf') {
         // Open sky is light; ditches, sunken paths and wall foundations go dark.
-        const f = field[i], t = f !== f ? 1 : clamp((f - 0.66) / 0.34, 0, 1);
+        let t = field[i] !== field[i] ? 1 : clamp((field[i] - 0.66) / 0.34, 0, 1);
+        // Depth: ground lower than its surroundings (valleys, rivers) darkens, like a black-and-white photograph.
+        if (field.depth) { const dv = field.depth[i]; if (dv === dv) t *= clamp(1 + field.depthK * (dv - 0.5) * 2, 0.08, 1); }
         R = lerp(14, 246, t); G = lerp(16, 242, t); B = lerp(18, 232, t);
       } else if (mode === 'open') {
         // Positive: raised features light. Negative is flipped so hollows read dark too.
@@ -396,6 +421,7 @@ function renderRelief(d, ow, oh, wx0, wy0, ws, split = null, levelWs = ws, gopt 
       const fp = horizonField(zp, pw, ph, res, rpx, p.mode === 'svf' ? 'svf' : p.mode === 'rrim' ? 'rrim' : S.opn);
       const z = new Float32Array(ow * oh), field = new Float32Array(ow * oh);
       for (let r = 0; r < oh; r++) { const o = (r + pad) * pw + pad; z.set(zp.subarray(o, o + ow), r * ow); field.set(fp.subarray(o, o + ow), r * ow); }
+      if (p.mode === 'svf' && S.dep > 0) { field.depth = depthField(s === 'g' ? 'dtm' : s, ow, oh, wx0, wy0, ws, levelWs, gopt); field.depthK = S.dep / 100; }
       shadeGrid(d, ow, oh, from, to, z, p.mode, res, null, field, null);
       return z;
     }
@@ -1373,7 +1399,7 @@ function ui() {
   document.querySelectorAll('#lights button').forEach(b => b.setAttribute('aria-pressed', S.light === b.dataset.l));
   $('#lightHint').textContent = S.light === 'custom' ? 'Pick a time of day (click again to unselect), or set the light yourself below. Light from the north-west (the default) reads best seen from above.'
     : `${S.light[0].toUpperCase() + S.light.slice(1)} sun from ${S.az}°, ${S.alt}° high${S.mode === 'hs' ? ', in its colours' : ''}. Seen from above, light from the south can make hollows look like bumps; in 3D it looks natural.`;
-  $('#opPos').setAttribute('aria-pressed', S.opn === 'pos'); $('#opNeg').setAttribute('aria-pressed', S.opn === 'neg'); $('#hrO').textContent = S.hr + ' m';
+  $('#opPos').setAttribute('aria-pressed', S.opn === 'pos'); $('#opNeg').setAttribute('aria-pressed', S.opn === 'neg'); $('#hrO').textContent = S.hr + ' m'; $('#depO').textContent = S.dep ? S.dep + '%' : 'off';
   $('#azO').textContent = S.az + '°'; $('#altO').textContent = S.alt + '°'; $('#exO').textContent = S.ex + '×'; $('#rO').textContent = S.r + ' m'; $('#rgO').textContent = '±' + S.rg + ' m';
   $('#opO').textContent = Math.round(S.op * 100) + '%'; $('#op').value = S.op;
   // Data panel
@@ -1505,7 +1531,7 @@ $('#areaList').onclick = async e => {
   if (a.total && a.stored >= a.total) showTab('view');
   if (b.dataset.a3) setTimeout(() => $('#d3').click(), 400);
 };
-for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op', 'hr']) {
+for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op', 'hr', 'dep']) {
   const el = $('#' + id);
   el.oninput = () => { S[id] = +el.value; if (id === 'az' || id === 'alt') S.light = 'custom'; ui(); if (!S.d3) { if (id === 'op') cvRelief.style.opacity = S.op; else draw(); } };
   el.onchange = () => { S[id] = +el.value; after(); };
