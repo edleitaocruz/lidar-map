@@ -93,6 +93,22 @@ async function findLayers() {
 }
 let lastNotes = [];
 
+/** The server may send a different box than asked (it trims to where its model ends) or another size: when the
+ *  answer says where it lies, each pixel of the asked 256 × 256 box is read from there (bilinear), else NaN. */
+function fitToBox(t, b) {
+  const ok = t.x0 != null && Number.isFinite(t.x0) && t.rx > 0 && t.ry > 0 && (t.epsg == null || t.epsg === 3857 || t.epsg === 900913);
+  if (!ok) { if (t.w === 256 && t.h === 256) return t.z; throw new Error(`Madeira server sent ${t.w}×${t.h} without saying where it lies`); }
+  const out = new Float32Array(256 * 256), rx = (b[2] - b[0]) / 256, ry = (b[3] - b[1]) / 256, at = (c, r) => (c < 0 || r < 0 || c >= t.w || r >= t.h ? NaN : t.z[r * t.w + c]);
+  for (let r = 0; r < 256; r++) for (let c = 0; c < 256; c++) {
+    const X = b[0] + (c + 0.5) * rx, Y = b[3] - (r + 0.5) * ry;
+    const fx = (X - t.x0) / t.rx - 0.5, fy = (t.y0 - Y) / t.ry - 0.5, i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j;
+    if (fx < -0.5 || fy < -0.5 || fx > t.w - 0.5 || fy > t.h - 0.5) { out[r * 256 + c] = NaN; continue; }
+    const a = at(i, j), b1 = at(i + 1, j), c1 = at(i, j + 1), d = at(i + 1, j + 1);
+    out[r * 256 + c] = a === a && b1 === b1 && c1 === c1 && d === d ? (a * (1 - u) + b1 * u) * (1 - v) + (c1 * (1 - u) + d * u) * v : at(Math.round(fx), Math.round(fy));
+  }
+  return out;
+}
+
 /** Asks for one coverage over a Web Mercator box, 256 × 256, as GeoTIFF. Returns the heights (NaN for no data). */
 async function getCoverage(layer, b, interp = true) {
   let q;
@@ -117,9 +133,8 @@ async function getCoverage(layer, b, interp = true) {
     }
     if (debugDir) { const fs = await import('node:fs'); fs.mkdirSync(debugDir, { recursive: true }); if (!fs.existsSync(`${debugDir}/sample.tif`)) fs.writeFileSync(`${debugDir}/sample.tif`, buf); }
     const t = readTiff(buf, { needGeo: false });
-    if (t.w !== 256 || t.h !== 256) throw new Error(`Madeira server sent ${t.w}×${t.h}`);
     for (let i = 0; i < t.z.length; i++) { const v = t.z[i]; if (!(v > -500 && v < 7000)) t.z[i] = NaN; }
-    return t.z;
+    return fitToBox(t, b);
   } finally { release(); }
 }
 
@@ -149,7 +164,7 @@ export default {
     if (surf !== 'dtm' || z < this.minZoom) return { status: 'outside' };
     const [w, s, e, n] = tileBounds(z, x, y);
     if (!this.covers([w, s, e, n])) return { status: 'outside' };
-    const tiles = await getStoreFor('tiles'), key = `madeira/${z}/${x}/${y}`, hit = await tiles.getBytes(key);
+    const tiles = await getStoreFor('tiles'), key = `madeira2/${z}/${x}/${y}`, hit = await tiles.getBytes(key);
     if (hit) return { status: 'ok', png: hit };
     const use = (await findLayers()).filter(l => l.box[0] < e && l.box[2] > w && l.box[1] < n && l.box[3] > s);
     if (!use.length) return { status: 'missing' };
