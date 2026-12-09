@@ -1186,6 +1186,7 @@ function areaUi() {
   $('#pinBtn').setAttribute('aria-pressed', AR.pinning); $('#pinBtn').textContent = AR.pinning ? 'Tap the map… (cancel)' : 'Drop a pin';
   $('#pinTool').setAttribute('aria-pressed', AR.pinning); $('#pinTool').disabled = !can && !AR.pin;
   $('#pinning').hidden = !AR.pinning;
+  $('#areaMove').setAttribute('aria-pressed', AR.pinning); $('#areaMove').lastChild.textContent = AR.pinning ? 'Tap the map…' : 'Move pin';
   $('#areaPin').hidden = !AR.pin;
   if (AR.pin) {
     const sm = areaSummary(), k = AR.rings, side = 2 * k + 1;
@@ -1524,7 +1525,7 @@ try { const t = localStorage.getItem('lidar-tab'); if (t) showTab(t); } catch {}
 $('#opPos').onclick = () => { S.opn = 'pos'; after(); }; $('#opNeg').onclick = () => { S.opn = 'neg'; after(); };
 $('#pinBtn').onclick = $('#pinTool').onclick = () => { showTab('area'); if (S.d3) { S.d3 = false; ui(); draw(); } setPinning(!AR.pinning); };
 $('#pinCancel').onclick = () => setPinning(false);
-$('#areaMove').onclick = () => setPinning(true);
+$('#areaMove').onclick = () => setPinning(!AR.pinning);
 $('#areaClear').onclick = () => { AR.pin = null; AR.data = null; AR.id = null; AR.name = ''; AR.seq++; invalidateBoxes(); ui(); draw(); };
 $('#ringMore').onclick = () => { AR.rings = Math.min(AR.data?.maxRings ?? 8, AR.rings + 1); fetchArea(); };
 $('#ringLess').onclick = () => { AR.rings = Math.max(0, AR.rings - 1); fetchArea(); };

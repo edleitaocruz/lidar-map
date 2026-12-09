@@ -148,3 +148,10 @@ button.wide.alt:disabled{opacity:.45;cursor:not-allowed}
 .tools #fs svg{display:block;margin:auto}
 .settings .row.sto button:not(:disabled){border-color:var(--danger);color:var(--danger)}
 .areas .confirm .danger:hover,.settings .row.sto button:not(:disabled):hover{background:var(--danger);color:#fff}
+/* Pin actions: clearly visible at the top of the pin panel */
+.pinbar{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 12px}
+.pinbar button{display:flex;align-items:center;justify-content:center;gap:6px;font:inherit;font-weight:700;font-size:14px;min-height:44px;border-radius:10px;cursor:pointer;background:transparent;border:2px solid}
+.pinbar .pinmove{color:var(--acc);border-color:var(--acc)}
+.pinbar .pinmove:hover,.pinbar .pinmove[aria-pressed=true]{background:var(--acc);color:var(--accInk)}
+.pinbar .pinremove{color:var(--danger);border-color:var(--danger)}
+.pinbar .pinremove:hover{background:var(--danger);color:#fff}
