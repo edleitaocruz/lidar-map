@@ -31,6 +31,11 @@ asked for tile by tile from its GeoServer (WCS) and kept; nothing to pin or down
 server's own list at start (`MADEIRA_GEOSERVER` to change the address). Check with `node local.mjs --test-madeira`.
 The Azores have no open detailed elevation yet; their 2024 LiDAR survey can be added the same way once published.
 
+**Eye level:** in 3D, *Stand here* (or EYE on the map) and click a spot on the model: the camera stands 1.8 m
+above it at true scale, with the ground about 2.4 km around you rebuilt from the sharpest data. Drag to look around,
+scroll or pinch to zoom like binoculars, arrows/WASD to walk (Shift runs); the ground is rebuilt when you walk far.
+Esc goes back to the bird's-eye view.
+
 Place names come through the app's own server (`/api/labels`), which keeps them and falls back to another
 OpenStreetMap Overpass server when one is busy (`OVERPASS_URLS` to change the list).
 

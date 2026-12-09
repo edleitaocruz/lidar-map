@@ -87,6 +87,8 @@
       <button id="d2" aria-pressed="true">2D map<small>plan view</small></button>
       <button id="d3" aria-pressed="false">3D view<small>orbit</small></button>
     </div>
+    <button id="eyeBtn" class="wide alt" aria-pressed="false" hidden>Stand here · eye level</button>
+    <p class="hint" id="eyeHint" hidden>You’re standing 1.8 m above the ground, at true scale. <b>Drag</b> to look around · <b>scroll</b> or pinch to zoom like binoculars · <b>arrows / WASD</b> to walk (left/right arrows turn, A/D step sideways), <b>Shift</b> to run · <b>Esc</b> to go back.</p>
     <p class="hint" id="d3Hint" hidden>3D shows your loaded area. Drag to orbit, right-drag or Shift-drag to pan, scroll or pinch to zoom.</p>
   </div>
 
@@ -164,6 +166,7 @@
     <button id="zout" aria-label="Zoom out">−</button>
     <button id="pinTool" class="txt" aria-label="Drop a pin for a 50 cm area" aria-pressed="false">PIN</button>
     <button id="home" class="txt" aria-label="Reset view">HOME</button>
+    <button id="eyeTool" class="txt" aria-label="Stand at eye level" aria-pressed="false" title="Stand here: eye level" hidden>EYE</button>
     <button id="fs" aria-label="Full screen" aria-pressed="false" title="Full screen (F)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
   </div>
   <div class="ov read" id="read">Move over the map</div>
@@ -186,6 +189,7 @@
   <div class="ov attrib" id="attrib"></div>
   <div class="ov busy" id="busy" hidden></div>
   <div class="ov pinning" id="pinning" hidden>Tap the map to drop the pin · <button id="pinCancel">Cancel</button></div>
+  <div class="ov pinning" id="eyePick" hidden>Click a spot on the model to stand there · <button id="eyeCancel">Cancel</button></div>
   <div class="ov pinning" id="drawing" hidden><span id="drawTxt">Click points around the area</span> · <button id="drawUndo">Undo point</button> <button id="drawDone">Finish</button> <button id="drawCancel">Cancel</button></div>
 </main>
 </div>

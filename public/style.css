@@ -175,3 +175,5 @@ button.wide.alt[aria-pressed=true]{background:var(--acc);color:var(--accInk)}
 #over.draw{cursor:crosshair}#over.edit{cursor:pointer}
 [hidden]{display:none!important}
 #drawing{top:56px}
+#gl.pick{cursor:crosshair}
+#eyeBtn{margin-top:10px}

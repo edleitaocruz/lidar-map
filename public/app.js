@@ -633,8 +633,11 @@ function settle() { interacting = true; clearTimeout(settleT); settleT = setTime
 const G3 = (() => {
   const c = $('#gl'); let gl = null, prog = null, vao = null, bufs = [], tex = null, nIdx = 0, reg = null, U = {}, building = false;
   const cam = { yaw: 0.35, pitch: 0.62, dist: 1000, tx: 0, ty: 0, tz: 0 };
-  const VS = '#version 300 es\nin vec3 p;in vec2 t;uniform mat4 M;out vec2 v;void main(){v=t;gl_Position=M*vec4(p,1.0);}';
-  const FS = '#version 300 es\nprecision highp float;in vec2 v;uniform sampler2D T;out vec4 o;void main(){vec4 c=texture(T,v);o=vec4(mix(vec3(0.09,0.1,0.09),c.rgb,c.a),1.0);}';
+  const VS = '#version 300 es\nin vec3 p;in vec2 t;uniform mat4 M;out vec2 v;out vec3 w;void main(){v=t;w=p;gl_Position=M*vec4(p,1.0);}';
+  // F > 0 (eye level): distance haze towards the sky colour C, the way far ground fades outdoors.
+  const FS = '#version 300 es\nprecision highp float;in vec2 v;in vec3 w;uniform sampler2D T;uniform vec3 E;uniform float F;uniform vec3 C;out vec4 o;void main(){vec4 c=texture(T,v);vec3 col=mix(vec3(0.09,0.1,0.09),c.rgb,c.a);if(F>0.0){float f=1.0-exp(-pow(length(w-E)/F,1.6));col=mix(col,C,clamp(f,0.0,0.92));}o=vec4(col,1.0);}';
+  const SKY = [0.74, 0.79, 0.83], EYE_H = 1.8, EYE_HALF_M = 1200;   // sky colour; eye height (m); half-size of the ground built around you (m)
+  let eyeSt = null, orbitSave = null, picking = false, lastV = null;
   function init() {
     if (gl) return true;
     gl = c.getContext('webgl2', { antialias: true });
@@ -642,7 +645,7 @@ const G3 = (() => {
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
     prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-    U = { M: gl.getUniformLocation(prog, 'M'), T: gl.getUniformLocation(prog, 'T'), p: gl.getAttribLocation(prog, 'p'), t: gl.getAttribLocation(prog, 't') };
+    U = { M: gl.getUniformLocation(prog, 'M'), T: gl.getUniformLocation(prog, 'T'), E: gl.getUniformLocation(prog, 'E'), F: gl.getUniformLocation(prog, 'F'), C: gl.getUniformLocation(prog, 'C'), p: gl.getAttribLocation(prog, 'p'), t: gl.getAttribLocation(prog, 't') };
     tex = gl.createTexture();
     return true;
   }
@@ -651,6 +654,12 @@ const G3 = (() => {
      leaves steps between squares. Missing pieces stay open until they arrive. */
   function areaOpts() {
     if (!reg) return {};
+    if (reg.eye) {
+      // Standing on the ground: the sharpest level whose tiles (≤ ~170) cover the ground built around you.
+      let k = 18;
+      while (k > 3 && (Math.ceil(reg.ww / (WORLD / 2 ** k)) + 1) * (Math.ceil(reg.wh / (WORLD / 2 ** k)) + 1) > 170) k--;
+      return reg.polys ? { minDetail: k, detailOnly: true, levelWs: resAt(k), waitK: k } : { levelWs: resAt(k), waitK: k };
+    }
     if (reg.polys) {
       const k = Math.max(reg.ww, reg.wh) / (WORLD / 2 ** 16) <= 16 ? 16 : 15;
       return { minDetail: k, detailOnly: true, levelWs: resAt(k), waitK: k };
@@ -711,7 +720,7 @@ const G3 = (() => {
     let pinAt = null;
     const p = reg.pin;
     if (S.pin3 && p) {
-      const mx = lonToX(p.lon), my = latToY(p.lat), a = ground(mx, my), b = ground(mx, my, reg.size * 0.035);
+      const mx = lonToX(p.lon), my = latToY(p.lat), a = ground(mx, my), b = ground(mx, my, reg.eye ? 6 : reg.size * 0.035);
       if (a && b) {
         x2.strokeStyle = '#4fb6c2'; x2.lineWidth = 2; x2.beginPath(); x2.moveTo(a[0], a[1]); x2.lineTo(b[0], b[1]); x2.stroke();
         x2.fillStyle = '#4fb6c2'; x2.beginPath(); x2.arc(a[0], a[1], 3, 0, 7); x2.fill();
@@ -721,7 +730,7 @@ const G3 = (() => {
     }
     if (S.lab3) {
       // Detail of names follows how close the camera is, as zooming would on a map.
-      const zEq = Math.log2(WORLD / (256 * Math.max(reg.ww, reg.wh) / Math.max(cw, ch))) + Math.log2(reg.size * 1.15 / cam.dist);
+      const zEq = reg.eye ? 16 : Math.log2(WORLD / (256 * Math.max(reg.ww, reg.wh) / Math.max(cw, ch))) + Math.log2(reg.size * 1.15 / cam.dist);
       const items = labelItems(reg.wx0, reg.wy0 - reg.wh, reg.wx0 + reg.ww, reg.wy0, Math.min(zEq, 18));
       x2.save(); x2.textAlign = 'center'; x2.textBaseline = 'middle'; x2.lineJoin = 'round';
       if (pinAt) drawPinName(x2, pinAt[0], pinAt[1], reg.pin === AR.pin && AR.name ? pinLabel(AR.name, AR.custom) : pinLabel(reg.name, reg.custom), boxes);
@@ -737,7 +746,8 @@ const G3 = (() => {
   function meshSurface() { const p = plan(); return p.mode === 'chm' ? 'dsm' : p.main === 'g' ? 'dtm' : p.main; }
   function buildMesh() {
     const { wx0, wy0, ww, wh } = reg, lat = yToLat(wy0 - wh / 2), gs = Math.cos(lat * D2R);
-    const step = Math.max(ww, wh) / (reg.polys && !BUDGET.phone ? 1279 : 899), nx = Math.max(2, Math.round(ww / step) + 1), ny = Math.max(2, Math.round(wh / step) + 1);
+    const ex = reg.eye ? 1 : S.ex;      // eye level is always true scale
+    const step = Math.max(ww, wh) / ((reg.polys || reg.eye) && !BUDGET.phone ? 1279 : 899), nx = Math.max(2, Math.round(ww / step) + 1), ny = Math.max(2, Math.round(wh / step) + 1);
     const z = buildGrid(meshSurface(), nx, ny, wx0 - step / 2, wy0 + step / 2, step, areaOpts());
     // For an area, only the ground inside its squares is kept: the model is cut to the area's shape.
     const keep = new Uint8Array(nx * ny).fill(1);
@@ -747,7 +757,7 @@ const G3 = (() => {
     const pos = new Float32Array(nx * ny * 3), uv = new Float32Array(nx * ny * 2), sx = ww * gs, sy = wh * gs;
     for (let j = 0, q = 0; j < ny; j++) for (let i = 0; i < nx; i++, q++) {
       const v = z[q];
-      pos[q * 3] = i / (nx - 1) * sx - sx / 2; pos[q * 3 + 1] = ((v === v ? v : zmin) - zmin) * S.ex; pos[q * 3 + 2] = j / (ny - 1) * sy - sy / 2;
+      pos[q * 3] = i / (nx - 1) * sx - sx / 2; pos[q * 3 + 1] = ((v === v ? v : zmin) - zmin) * ex; pos[q * 3 + 2] = j / (ny - 1) * sy - sy / 2;
       uv[q * 2] = i / (nx - 1); uv[q * 2 + 1] = j / (ny - 1);
     }
     let idx = new Uint32Array((nx - 1) * (ny - 1) * 6), q = 0;
@@ -763,8 +773,8 @@ const G3 = (() => {
     const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
     bufs = [vb(pos, U.p, 3), vb(uv, U.t, 2), ib];
     gl.bindVertexArray(null);
-    nIdx = idx.length; reg.size = Math.max(sx, sy); reg.mid = ((lo + hi) / 2 - zmin) * S.ex;
-    meshInfo = { z, nx, ny, sx, sy, zmin, ex: S.ex };
+    nIdx = idx.length; reg.size = Math.max(sx, sy); reg.mid = ((lo + hi) / 2 - zmin) * ex;
+    meshInfo = { z, nx, ny, sx, sy, zmin, ex };
   }
   function buildTex() {
     const { wx0, wy0, ww, wh } = reg;
@@ -801,6 +811,7 @@ const G3 = (() => {
   async function enter() {
     try { if (!init()) { alertNote('3D needs WebGL2, which this browser has turned off.'); return false; } }
     catch (e) { alertNote('3D could not start: ' + e.message); return false; }
+    eyeSt = null; orbitSave = null; picking = false;
     // The loaded area (the current pin's, or a saved one under the middle of the screen); else the window.
     const a = area3d();
     if (a) {
@@ -813,16 +824,36 @@ const G3 = (() => {
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const norm = a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   function mul(a, b) { const o = new Float32Array(16); for (let ci = 0; ci < 4; ci++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[ci * 4 + k]; o[ci * 4 + r] = s; } return o; }
+  /** Ground height (model units) at model x, z, bilinear; NaN off the model. */
+  function heightAt(x, zz) {
+    if (!meshInfo) return NaN;
+    const { z, nx, ny, sx, sy, zmin, ex } = meshInfo, fx = (x + sx / 2) / sx * (nx - 1), fz = (zz + sy / 2) / sy * (ny - 1);
+    const i = Math.floor(fx), j = Math.floor(fz); if (i < 0 || j < 0 || i >= nx - 1 || j >= ny - 1) return NaN;
+    const u = fx - i, v = fz - j, a = z[j * nx + i], b = z[j * nx + i + 1], cc = z[(j + 1) * nx + i], d = z[(j + 1) * nx + i + 1];
+    return ((a * (1 - u) + b * u) * (1 - v) + (cc * (1 - u) + d * u) * v - zmin) * ex;
+  }
   function render() {
     if (!gl || !nIdx) return;
-    gl.viewport(0, 0, c.width, c.height); gl.clearColor(0.063, 0.075, 0.067, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
-    const cp = Math.cos(cam.pitch), t = [cam.tx, cam.ty, cam.tz];
-    const eye = [cam.tx + cam.dist * cp * Math.sin(cam.yaw), cam.ty + cam.dist * Math.sin(cam.pitch), cam.tz + cam.dist * cp * Math.cos(cam.yaw)];
-    const zA = norm(sub(eye, t)), xA = norm(cross([0, 1, 0], zA)), yA = cross(zA, xA);
+    const sky = eyeSt ? SKY : [0.063, 0.075, 0.067];
+    gl.viewport(0, 0, c.width, c.height); gl.clearColor(sky[0], sky[1], sky[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+    let eye, t, n, f, fy;
+    if (eyeSt) {
+      // Standing: eyes 1.8 m above the ground, looking along yaw (0 = north) and pitch.
+      const h = heightAt(eyeSt.x, eyeSt.z); if (h === h) eyeSt.y = h + EYE_H;
+      eye = [eyeSt.x, eyeSt.y, eyeSt.z];
+      const cp = Math.cos(eyeSt.pitch); t = [eye[0] + Math.sin(eyeSt.yaw) * cp, eye[1] + Math.sin(eyeSt.pitch), eye[2] - Math.cos(eyeSt.yaw) * cp];
+      n = 0.2; f = reg.size * 1.5; fy = 1 / Math.tan(eyeSt.fov / 2);
+    } else {
+      const cp = Math.cos(cam.pitch); t = [cam.tx, cam.ty, cam.tz];
+      eye = [cam.tx + cam.dist * cp * Math.sin(cam.yaw), cam.ty + cam.dist * Math.sin(cam.pitch), cam.tz + cam.dist * cp * Math.cos(cam.yaw)];
+      n = cam.dist / 400; f = cam.dist * 20 + reg.size * 4; fy = 1 / Math.tan(0.4);
+    }
+    const zA = norm(sub(eye, t)), xA = norm(cross([0, 1, 0], zA)), yA = cross(zA, xA), asp = c.width / c.height;
     const view = [xA[0], yA[0], zA[0], 0, xA[1], yA[1], zA[1], 0, xA[2], yA[2], zA[2], 0, -dot(xA, eye), -dot(yA, eye), -dot(zA, eye), 1];
-    const n = cam.dist / 400, f = cam.dist * 20 + reg.size * 4, fy = 1 / Math.tan(0.4), asp = c.width / c.height;
     const P = [fy / asp, 0, 0, 0, 0, fy, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0];
+    lastV = { eye, xA, yA, zA, fy, asp };
     gl.useProgram(prog); gl.uniformMatrix4fv(U.M, false, mul(P, view));
+    gl.uniform3fv(U.E, eye); gl.uniform1f(U.F, eyeSt ? EYE_HALF_M * 0.55 : 0); gl.uniform3fv(U.C, SKY);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(U.T, 0);
     gl.bindVertexArray(vao); gl.drawElements(gl.TRIANGLES, nIdx, gl.UNSIGNED_INT, 0); gl.bindVertexArray(null);
     drawPin3D(mul(P, view)); northUi();
@@ -830,23 +861,116 @@ const G3 = (() => {
   const pts = new Map(); let mode = '', pinch = null;
   const clampD = v => clamp(v, reg.size * 0.01, reg.size * 6);
   c.addEventListener('contextmenu', e => e.preventDefault());
+  let down = null;
   c.addEventListener('pointerdown', e => {
-    c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+    c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); down = [e.clientX, e.clientY];
     mode = e.button === 2 || e.shiftKey ? 'pan' : 'rot';
-    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), dist: cam.dist }; }
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), dist: cam.dist, fov: eyeSt ? eyeSt.fov : 0 }; }
   });
   c.addEventListener('pointermove', e => {
     const p = pts.get(e.pointerId); if (!p) return;
     const dx = e.clientX - p[0], dy = e.clientY - p[1]; pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (eyeSt) {
+      // Grab the view: drag right turns left, drag down looks up. Slower when zoomed in.
+      const k = 0.0032 * eyeSt.fov / 1.05;
+      if (pts.size === 2 && pinch) { const [a, b] = [...pts.values()]; eyeSt.fov = clamp(pinch.fov * pinch.d / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), 0.14, 1.6); }
+      else { eyeSt.yaw -= dx * k; eyeSt.pitch = clamp(eyeSt.pitch + dy * k, -1.45, 1.45); }
+      return draw();
+    }
     if (pts.size === 2 && pinch) { const [a, b] = [...pts.values()]; cam.dist = clampD(pinch.dist * pinch.d / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1]))); }
     else if (mode === 'pan') { const k = cam.dist * 0.0016, sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw); cam.tx += -dx * k * cy - dy * k * sy; cam.tz += dx * k * sy - dy * k * cy; }
     else { cam.yaw -= dx * 0.006; cam.pitch = clamp(cam.pitch + dy * 0.006, 0.06, 1.53); }
     draw();
   });
-  const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
+  const up = e => {
+    // A click (no drag) while choosing where to stand: stand there.
+    if (picking && e.type === 'pointerup' && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6 && pts.size === 1) {
+      const r = c.getBoundingClientRect(), hit = pick(e.clientX - r.left, e.clientY - r.top);
+      if (hit) standAt(hit[0], hit[1]); else alertNote('That spot is off the model. Click on the terrain.');
+    }
+    pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
+  };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
-  c.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clampD(cam.dist * Math.exp(e.deltaY * 0.0012)); draw(); }, { passive: false });
-  return { enter, rebuild, render, resize, region: () => reg, yaw: () => cam.yaw, faceNorth: () => { cam.yaw = 0; render(); }, lastBuilt: () => built, builds: () => builds, zoom: f => { cam.dist = clampD(cam.dist * f); draw(); }, home: () => { home(); draw(); } };
+  c.addEventListener('wheel', e => {
+    e.preventDefault();
+    if (eyeSt) eyeSt.fov = clamp(eyeSt.fov * Math.exp(e.deltaY * 0.0012), 0.14, 1.6);   // like binoculars: 8° to 90°
+    else cam.dist = clampD(cam.dist * Math.exp(e.deltaY * 0.0012));
+    draw();
+  }, { passive: false });
+
+  /** The Mercator point of the terrain under screen pixel px, py (css), or null. */
+  function pick(px, py) {
+    if (!lastV || !meshInfo) return null;
+    const { eye, xA, yA, zA, fy, asp } = lastV, cw = c.width / DPR, ch = c.height / DPR;
+    const nx = (px / cw) * 2 - 1, ny = 1 - (py / ch) * 2;
+    const dir = norm([-zA[0] + xA[0] * nx * asp / fy + yA[0] * ny / fy, -zA[1] + xA[1] * nx * asp / fy + yA[1] * ny / fy, -zA[2] + xA[2] * nx * asp / fy + yA[2] * ny / fy]);
+    const st = meshInfo.sx / (meshInfo.nx - 1) * 0.5, far = (eyeSt ? reg.size : cam.dist * 4 + reg.size * 2);
+    let prev = 0;
+    for (let tt = st; tt < far; tt += st) {
+      const x = eye[0] + dir[0] * tt, y = eye[1] + dir[1] * tt, zz = eye[2] + dir[2] * tt, h = heightAt(x, zz);
+      if (h === h && y <= h) {
+        let lo = prev, hi = tt;                       // refine the crossing
+        for (let k = 0; k < 12; k++) { const m = (lo + hi) / 2, hm = heightAt(eye[0] + dir[0] * m, eye[2] + dir[2] * m); if (hm === hm && eye[1] + dir[1] * m <= hm) hi = m; else lo = m; }
+        const X = eye[0] + dir[0] * hi, Z = eye[2] + dir[2] * hi;
+        return [reg.wx0 + (X + meshInfo.sx / 2) / meshInfo.sx * reg.ww, reg.wy0 - (Z + meshInfo.sy / 2) / meshInfo.sy * reg.wh];
+      }
+      prev = tt;
+    }
+    return null;
+  }
+  /** Stands at a Mercator point: builds the ground around it sharply, then puts the eyes 1.8 m up, facing the way you were looking. */
+  async function standAt(mx, my, yaw) {
+    picking = false;
+    if (!orbitSave) orbitSave = { reg, cam: { ...cam } };
+    if (yaw == null) yaw = eyeSt ? eyeSt.yaw : -cam.yaw;
+    const half = EYE_HALF_M / Math.cos(yToLat(my) * D2R), o = orbitSave.reg;
+    reg = { wx0: mx - half, wy0: my + half, ww: 2 * half, wh: 2 * half, polys: o.polys, name: o.name, custom: o.custom, pin: o.pin, eye: true };
+    eyeSt = { x: 0, z: 0, y: 0, yaw, pitch: eyeSt ? eyeSt.pitch : -0.04, fov: eyeSt ? eyeSt.fov : 60 * D2R };
+    ui(); await waitTiles(); await rebuild(true);
+    const h = heightAt(0, 0); if (h === h) eyeSt.y = h + EYE_H;
+    ui(); draw();
+  }
+  function leaveEye() {
+    if (!orbitSave) return;
+    eyeSt = null; picking = false; reg = orbitSave.reg; Object.assign(cam, orbitSave.cam); orbitSave = null; keys.clear();
+    ui(); rebuild(true);
+  }
+  // Walking: arrows or WASD (left/right arrows turn, A/D step sideways), Shift to run. The ground is rebuilt around
+  // you when you walk far from where it was built.
+  const keys = new Set(); let walkT = 0, shiftDown = false;
+  const MOVE = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']);
+  window.addEventListener('keydown', e => {
+    shiftDown = e.shiftKey;
+    if (!S.d3 || (!eyeSt && !picking) || e.target.tagName === 'INPUT') return;
+    const k = e.key.toLowerCase();
+    if (k === 'escape') { e.preventDefault(); e.stopImmediatePropagation(); if (picking) { picking = false; ui(); } else leaveEye(); return; }
+    if (!eyeSt || !MOVE.has(k)) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    keys.add(k); if (!walkT) { walkT = performance.now(); requestAnimationFrame(walk); }
+  }, true);
+  window.addEventListener('keyup', e => { shiftDown = e.shiftKey; keys.delete(e.key.toLowerCase()); }, true);
+  function walk(now) {
+    if (!eyeSt || !keys.size) { walkT = 0; maybeRecentre(); return; }
+    const dt = Math.min(0.1, (now - walkT) / 1000); walkT = now;
+    const sp = (shiftDown ? 6 : 1.4) * dt, fw = [Math.sin(eyeSt.yaw), -Math.cos(eyeSt.yaw)], rt = [Math.cos(eyeSt.yaw), Math.sin(eyeSt.yaw)];
+    let mvx = 0, mvz = 0;
+    if (keys.has('w') || keys.has('arrowup')) { mvx += fw[0]; mvz += fw[1]; }
+    if (keys.has('s') || keys.has('arrowdown')) { mvx -= fw[0]; mvz -= fw[1]; }
+    if (keys.has('d')) { mvx += rt[0]; mvz += rt[1]; }
+    if (keys.has('a')) { mvx -= rt[0]; mvz -= rt[1]; }
+    if (keys.has('arrowleft')) eyeSt.yaw -= 1.2 * dt;
+    if (keys.has('arrowright')) eyeSt.yaw += 1.2 * dt;
+    const nx = eyeSt.x + mvx * sp, nz = eyeSt.z + mvz * sp;
+    if (heightAt(nx, nz) === heightAt(nx, nz)) { eyeSt.x = nx; eyeSt.z = nz; }    // don't walk off the model
+    render(); requestAnimationFrame(walk);
+  }
+  function maybeRecentre() {
+    if (!eyeSt || Math.hypot(eyeSt.x, eyeSt.z) < EYE_HALF_M * 0.55) return;
+    const mx = reg.wx0 + (eyeSt.x + meshInfo.sx / 2) / meshInfo.sx * reg.ww, my = reg.wy0 - (eyeSt.z + meshInfo.sy / 2) / meshInfo.sy * reg.wh;
+    standAt(mx, my, eyeSt.yaw);
+  }
+  return { enter, rebuild, render, resize, region: () => reg, yaw: () => (eyeSt ? -eyeSt.yaw : cam.yaw), faceNorth: () => { if (eyeSt) eyeSt.yaw = 0; else cam.yaw = 0; render(); },
+    inEye: () => !!eyeSt, picking: () => picking, startPick: on => { picking = on; ui(); }, leaveEye, lastBuilt: () => built, builds: () => builds, zoom: f => { cam.dist = clampD(cam.dist * f); draw(); }, home: () => { home(); draw(); } };
 })();
 
 /* ---------- detailed sources: discovery, downloads ---------- */
@@ -1475,7 +1599,7 @@ function ui() {
   $('#surfHint').innerHTML = why;
   const r3 = S.d3 && G3.region();
   $('#d3Hint').textContent = `${r3 && r3.polys ? `3D shows the area “${r3.name}”.` : '3D shows what was on screen (drop a pin and load an area to see just that area).'} Drag to orbit, right-drag or Shift-drag to pan, scroll or pinch to zoom.`;
-  $('#d2').setAttribute('aria-pressed', !S.d3); $('#d3').setAttribute('aria-pressed', S.d3); $('#d3Hint').hidden = !S.d3;
+  $('#d2').setAttribute('aria-pressed', !S.d3); $('#d3').setAttribute('aria-pressed', S.d3); $('#d3Hint').hidden = !S.d3 || G3.inEye();
   document.querySelectorAll('[data-base]').forEach(b => b.setAttribute('aria-pressed', b.dataset.base === S.base));
   document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === p.mode || (b.dataset.m === 'chm' && S.mode === 'chm' && p.mode === 'chm')));
   $('#modeHint').textContent = HINTS[p.mode];
@@ -1499,7 +1623,13 @@ function ui() {
   if (viewTotal) { $('#dlText').textContent = `Loading the 2 m terrain: ${viewDone} of ${viewTotal} sheets. Stored after this, so you can move around meanwhile.`; $('#dlBar').style.width = (viewDone / viewTotal * 100) + '%'; }
   areaUi(); q2Ui();
   const lbl = p.mode === 'chm' ? 'Canopy height' : p.right ? 'Swipe: bare earth | with trees' : p.main === 'g' ? 'Global terrain ≈30 m' : p.main === 'dsm' ? 'With trees' : 'Bare earth';
-  $('#badge').innerHTML = `<b>${esc(lbl)}</b> · ${esc(document.querySelector(`#modes [data-m=${p.mode}]`).textContent)}${S.d3 ? ' · 3D' : ''}`;
+  $('#badge').innerHTML = `<b>${esc(lbl)}</b> · ${esc(document.querySelector(`#modes [data-m=${p.mode}]`).textContent)}${S.d3 ? (G3.inEye() ? ' · eye level, true scale' : ' · 3D') : ''}`;
+  const inEye = S.d3 && G3.inEye(), pk = S.d3 && G3.picking();
+  $('#eyeBtn').hidden = !S.d3; $('#eyeTool').hidden = !S.d3;
+  $('#eyeBtn').textContent = inEye ? 'Back to the bird’s-eye view' : pk ? 'Click a spot on the model… (cancel)' : 'Stand here · eye level';
+  $('#eyeBtn').setAttribute('aria-pressed', inEye || pk); $('#eyeTool').setAttribute('aria-pressed', inEye || pk);
+  $('#eyeHint').hidden = !inEye; $('#eyePick').hidden = !pk;
+  $('#gl').classList.toggle('pick', pk);
   const attr = [CFG.bases[S.base]?.attr, S.labels && S.base !== 'map' ? CFG.labels.attr : null, detailUsable() ? detail.attribution : null, CFG.global.attribution].filter(Boolean);
   $('#labels').checked = S.labels;
   $('#attrib').textContent = attr.join(' · ');
@@ -1510,6 +1640,8 @@ const after = () => { ui(); if (S.d3) G3.rebuild(true); else draw(); };
 const setSurf = v => { if (S.mode === 'chm') S.mode = 'hs'; S.surf = v; after(); };
 $('#vDTM').onclick = () => setSurf('dtm'); $('#vDSM').onclick = () => setSurf('dsm'); $('#vSW').onclick = () => setSurf('sw');
 $('#d2').onclick = () => { if (!S.d3) return; S.d3 = false; ui(); draw(); };
+$('#eyeBtn').onclick = $('#eyeTool').onclick = () => { if (!S.d3) return; if (G3.inEye()) G3.leaveEye(); else G3.startPick(!G3.picking()); };
+$('#eyeCancel').onclick = () => G3.startPick(false);
 $('#d3').onclick = async () => { if (S.d3) return; if (S.surf === 'sw') S.surf = 'dtm'; S.d3 = true; ui(); if (!(await G3.enter())) { S.d3 = false; draw(); } ui(); };
 document.querySelectorAll('[data-base]').forEach(b => b.onclick = () => { const was = S.base; S.base = b.dataset.base; if (was === 'none' && S.base !== 'none' && S.op === 1) S.op = 0.6; if (S.base === 'none') S.op = 1; after(); });
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => { S.mode = b.dataset.m; after(); });
