@@ -479,14 +479,14 @@ function drawBase(ctx, cw, ch, wx0, wy0, ws) {
 
 /* ---------- place names, drawn from OpenStreetMap (Overpass), no API key ---------- */
 // Places are fetched per zoom-12 tile (about 10 km) and kept in memory.
-const LBL_Z = 12, lblTiles = new Map(), lblQueue = [];
+const LBL_Z = 11, lblTiles = new Map(), lblQueue = [];   // name squares of about 20 km
 let lblErr = '';
-let lblBusy = false;
+let lblBusy = 0;
 const PLACE_RANK = { city: [0, 9, 17], town: [1, 10, 15.5], village: [2, 12, 14], suburb: [3, 13, 13], hamlet: [4, 13.5, 13], neighbourhood: [5, 14.5, 12.5], locality: [6, 14.5, 12.5], isolated_dwelling: [7, 15, 12], peak: [5, 13, 12.5], archaeological_site: [4, 13, 12.5], ruins: [6, 14, 12] };
 function lblFetchNext() {
-  if (lblBusy || !lblQueue.length) return;
+  if (lblBusy >= 2 || !lblQueue.length) return;          // two at a time
   const key = lblQueue.shift(), t = lblTiles.get(key); if (!t || t.st !== 'queued') return lblFetchNext();
-  lblBusy = true; t.st = 'loading';
+  lblBusy++; t.st = 'loading'; lblFetchNext();
   const [x, y] = key.split('/').map(Number);
   // Through the app's own server, which keeps the names and tries another OpenStreetMap server when one is busy.
   fetch(`/api/labels?x=${x}&y=${y}`, { signal: AbortSignal.timeout(100000) })
@@ -496,7 +496,7 @@ function lblFetchNext() {
       t.st = 'ok'; lblErr = ''; lblUi(); draw();
     })
     .catch(e => { t.st = 'error'; t.retry = Date.now() + 20000; lblErr = e.message; lblUi(); setTimeout(draw, 20500); })
-    .finally(() => { lblBusy = false; setTimeout(lblFetchNext, 50); });
+    .finally(() => { lblBusy--; setTimeout(lblFetchNext, 20); });
 }
 /** Draws place names for a box into ctx (cw×ch px at ws metres per px); scale enlarges text for 3D textures. */
 /** Place names worth showing at map zoom z inside a Mercator box, most important first (fetches missing label tiles). */
@@ -904,6 +904,15 @@ async function prepare() {
   } catch (e) { fetchErr = e.message; ui(); }
   finally { preparing = false; ui(); }
 }
+/** Stops 2 m downloads, switches 2 m off and deletes every stored 2 m sheet (a sheet mid-download is deleted when it lands). */
+let purge2m = false;
+function stop2m() {
+  const busy2m = current && !current.area;
+  viewQ = []; viewTotal = viewDone = 0;
+  set2m(false);
+  purge2m = busy2m;
+  fetch(`/api/storage?src=${(detail || lastDetail)?.id || 'pt-dgt'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clean: 'all2m' }) }).catch(() => {});
+}
 /** Turns 2 m terrain on or off; the map is redrawn from the right data either way. */
 function set2m(on) {
   if (S.q2 === on) return;
@@ -928,7 +937,10 @@ function runFetches() {
       .finally(() => {
         fetching--; inFlight.delete(unitKey(u)); current = null;
         if (u.area) areaSheetDone(u, ok);
-        else { viewDone = Math.min(viewDone + 1, viewTotal); retryPending(ok); }
+        else {
+          viewDone = Math.min(viewDone + 1, viewTotal); retryPending(ok);
+          if (purge2m) { purge2m = false; fetch(`/api/storage?src=${src}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clean: 'all2m' }) }).catch(() => {}); }
+        }
         if (!viewQ.length && !(current && !current.area)) viewDone = viewTotal = 0;
         ui(); draw(); runFetches();
       });
@@ -993,6 +1005,8 @@ function fetchArea() {
       if (seq !== AR.seq) return;
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       AR.data = { ...j, src };
+      // Fetch the area's place names now, so they are ready when you look.
+      const b = boxOf(j.cells.flatMap(c => ringToMerc(c.ring))); labelItems(b[0], b[1], b[2], b[3], 14);
     } catch (e) { if (seq === AR.seq) AR.err = e.message; }
     if (seq === AR.seq) { AR.checking = false; invalidateBoxes(); ui(); draw(); }
   }, 120);
@@ -1028,6 +1042,8 @@ async function loadArea() {
   // Nearest the pin first.
   const units = [...d.cells].sort((x, y) => (x.di ** 2 + x.dj ** 2) - (y.di ** 2 + y.dj ** 2))
     .flatMap(c => c.units.filter(u => !u.stored && !inFlight.has(unitKey(u))).map(u => ({ coll: u.coll, num: u.num, area: id, src: d.src, cell: c })));
+  // 50 cm takes over: stop the 2 m quick look and clear it away.
+  stop2m();
   areaQ = [...areaQ.filter(q => q.area !== id && !units.some(u => unitKey(u) === unitKey(q))), ...units];
   areaProg.set(id, { name: AR.name, done: 0, total: units.length, failed: 0 });
   const rec = { id, src: d.src, name: AR.name, lon: AR.pin.lon, lat: AR.pin.lat, rings: AR.rings, cells: d.cells.map(c => ({ ring: c.ring, units: c.units.map(u => ({ coll: u.coll, num: u.num })) })) };
