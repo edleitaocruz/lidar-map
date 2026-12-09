@@ -1200,7 +1200,7 @@ function areaUi() {
       if (!sm.withData) parts.push('DGT has no 50 cm LiDAR in these squares.');
       else if (!sm.todo.length && !sm.busy) parts.push('Everything here is stored. Zoom in to see it at 50 cm.');
       else {
-        if (sm.todo.length) parts.push(`<b>${sm.todo.length} sheet${sm.todo.length > 1 ? 's' : ''} to download</b> (${AR.data.measured ? '' : '≈ '}${sm.mb >= 1000 ? (sm.mb / 1000).toFixed(1) + ' GB' : sm.mb + ' MB'}, bare earth and with trees)`);
+        if (sm.todo.length) parts.push(`<b>${sm.todo.length} sheet${sm.todo.length > 1 ? 's' : ''} to download</b>, two per square: bare earth and with trees (${AR.data.measured ? '' : '≈ '}${sm.mb >= 1000 ? (sm.mb / 1000).toFixed(1) + ' GB' : sm.mb + ' MB'})`);
         if (sm.busy) parts.push(`${sm.busy} downloading or waiting`);
         if (sm.stored) parts.push(`${sm.stored} already stored`);
         canLoad = sm.todo.length > 0;
@@ -1216,7 +1216,7 @@ function areaUi() {
     $('#areaLoad').textContent = canLoad ? (sm.stored || sm.busy ? 'Load the rest' : 'Load this area') : sm && sm.busy ? 'Loading…' : sm && sm.withData ? 'Area ready' : 'Load this area';
     const p = AR.id && areaProg.get(AR.id), dl = $('#areaDl');
     dl.hidden = !(p && p.done < p.total);
-    if (p && p.done < p.total) { $('#areaDlText').textContent = `Downloading ${p.done + 1} of ${p.total} sheets${p.failed ? ` · ${p.failed} failed` : ''}. About ${Math.round(5 + (AR.data?.mbPerSheet || 10) / 2)} s each. You can keep looking around.`; $('#areaDlBar').style.width = (p.done / p.total * 100) + '%'; }
+    if (p && p.done < p.total) { $('#areaDlText').textContent = `Downloading ${p.done + 1} of ${p.total} sheets at 50 cm: each square has two, bare earth and with trees${p.failed ? ` · ${p.failed} failed` : ''}. About ${Math.round(5 + (AR.data?.mbPerSheet || 10) / 2)} s each. You can keep looking around.`; $('#areaDlBar').style.width = (p.done / p.total * 100) + '%'; }
   }
   // Saved areas
   $('#pinShow').checked = S.pin;
