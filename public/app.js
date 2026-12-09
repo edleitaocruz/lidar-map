@@ -544,6 +544,9 @@ function drawLabels(ctx, cw, ch, wx0, wy0, ws, scale, boxes = []) {
   ctx.restore();
 }
 /** The pin's name, beside the pin symbol whose point is at x, y. */
+/** The pin's label: a name the app picked gets " area" after it (the pin is near the place, not at it);
+ *  a name you typed is shown as written. */
+const pinLabel = (name, custom) => (!name ? '' : custom || /\b(area|área)$/i.test(name) ? name : `${name} area`);
 function drawPinName(ctx, x, y, name, boxes) {
   if (!name) return;
   ctx.save(); ctx.font = '700 13px Archivo, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
@@ -721,7 +724,7 @@ const G3 = (() => {
       const zEq = Math.log2(WORLD / (256 * Math.max(reg.ww, reg.wh) / Math.max(cw, ch))) + Math.log2(reg.size * 1.15 / cam.dist);
       const items = labelItems(reg.wx0, reg.wy0 - reg.wh, reg.wx0 + reg.ww, reg.wy0, Math.min(zEq, 18));
       x2.save(); x2.textAlign = 'center'; x2.textBaseline = 'middle'; x2.lineJoin = 'round';
-      if (pinAt) drawPinName(x2, pinAt[0], pinAt[1], reg.pin === AR.pin && AR.name ? AR.name : reg.name, boxes);
+      if (pinAt) drawPinName(x2, pinAt[0], pinAt[1], reg.pin === AR.pin && AR.name ? pinLabel(AR.name, AR.custom) : pinLabel(reg.name, reg.custom), boxes);
       for (const it of items) {
         if (reg.polys && !inPolys(reg.polys, it.mx, it.my)) continue;
         const q = ground(it.mx, it.my); if (!q || q[0] < -40 || q[1] < -20 || q[0] > cw + 40 || q[1] > ch + 20) continue;
@@ -729,7 +732,7 @@ const G3 = (() => {
       }
       x2.restore();
     }
-    if (pinAt) { drawPinHead(x2, pinAt[0], pinAt[1]); if (!S.lab3) drawPinName(x2, pinAt[0], pinAt[1], reg.pin === AR.pin && AR.name ? AR.name : reg.name); }
+    if (pinAt) { drawPinHead(x2, pinAt[0], pinAt[1]); if (!S.lab3) drawPinName(x2, pinAt[0], pinAt[1], reg.pin === AR.pin && AR.name ? pinLabel(AR.name, AR.custom) : pinLabel(reg.name, reg.custom)); }
   }
   function meshSurface() { const p = plan(); return p.mode === 'chm' ? 'dsm' : p.main === 'g' ? 'dtm' : p.main; }
   function buildMesh() {
@@ -802,7 +805,7 @@ const G3 = (() => {
     const a = area3d();
     if (a) {
       const b = boxOf(a.polys.flat()), m = Math.max(b[2] - b[0], b[3] - b[1]) * 0.01;
-      reg = { wx0: b[0] - m, wy0: b[3] + m, ww: b[2] - b[0] + 2 * m, wh: b[3] - b[1] + 2 * m, polys: a.polys, name: a.name, pin: a.pin };
+      reg = { wx0: b[0] - m, wy0: b[3] + m, ww: b[2] - b[0] + 2 * m, wh: b[3] - b[1] + 2 * m, polys: a.polys, name: a.name, custom: a.custom, pin: a.pin };
     } else { const r = res(); reg = { wx0: V.mx - W / 2 * r, wy0: V.my + H / 2 * r, ww: W * r, wh: H * r }; }
     resize(); await waitTiles(); await rebuild(false); return true;
   }
@@ -1046,7 +1049,7 @@ function areaSummary() {
 }
 
 function placePin(lon, lat) {
-  AR.pin = { lon, lat }; AR.rings = 0; AR.data = null; AR.id = null; AR.name = ''; AR.pinning = false; AR.mode = 'rings'; AR.ids = []; AR.editing = false; AR.shape = null;
+  AR.pin = { lon, lat }; AR.rings = 0; AR.data = null; AR.id = null; AR.name = ''; AR.pinning = false; AR.mode = 'rings'; AR.ids = []; AR.editing = false; AR.shape = null; AR.custom = false;
   cvOver.classList.remove('pin');
   const pin = AR.pin; pinName().then(n => { if (AR.pin === pin && !AR.name) { AR.name = n; draw(); } });
   fetchArea(); draw();
@@ -1070,7 +1073,7 @@ async function loadArea() {
   stop2m();
   areaQ = [...areaQ.filter(q => q.area !== id && !units.some(u => unitKey(u) === unitKey(q))), ...units];
   areaProg.set(id, { name: AR.name, done: 0, total: units.length, failed: 0 });
-  const rec = { id, src: d.src, name: AR.name, lon: AR.pin.lon, lat: AR.pin.lat, rings: AR.rings, ids: AR.mode === 'cells' ? d.ids : null, shape: AR.shape ? AR.shape.map(([x, y]) => [+xToLon(x).toFixed(6), +yToLat(y).toFixed(6)]) : null, cells: d.cells.map(c => ({ ring: c.ring, units: c.units.map(u => ({ coll: u.coll, num: u.num })) })) };
+  const rec = { id, src: d.src, name: AR.name, custom: !!AR.custom, lon: AR.pin.lon, lat: AR.pin.lat, rings: AR.rings, ids: AR.mode === 'cells' ? d.ids : null, shape: AR.shape ? AR.shape.map(([x, y]) => [+xToLon(x).toFixed(6), +yToLat(y).toFixed(6)]) : null, cells: d.cells.map(c => ({ ring: c.ring, units: c.units.map(u => ({ coll: u.coll, num: u.num })) })) };
   try { await fetch('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rec) }); } catch {}
   setTitle(AR.name); titleLock = { mx: V.mx, my: V.my, z: V.z };
   await refreshAreas();
@@ -1091,7 +1094,8 @@ function renameArea(a, li) {
     box.classList.remove('ren');            // lets the list redraw again
     if (save && name && name !== a.name) {
       a.name = name;
-      if (AR.id === a.id) { AR.name = name; setTitle(name); titleLock = { mx: V.mx, my: V.my, z: V.z }; }
+      a.custom = true;
+      if (AR.id === a.id) { AR.name = name; AR.custom = true; setTitle(name); titleLock = { mx: V.mx, my: V.my, z: V.z }; }
       const p = areaProg.get(a.id); if (p) p.name = name;
       await fetch('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rename: a.id, name }) }).catch(() => {});
     }
@@ -1129,7 +1133,7 @@ function openArea(a) {
   V.mx = (b[0] + b[2]) / 2; V.my = (b[1] + b[3]) / 2;
   V.z = clamp(Math.log2(WORLD / (256 * Math.max((b[2] - b[0]) / W, (b[3] - b[1]) / H) * 1.25)), 3, 18);
   AR.pin = { lon: a.lon, lat: a.lat }; AR.rings = a.rings; AR.id = a.id; AR.name = a.name; AR.data = null; AR.pinning = false;
-  AR.mode = a.ids && a.ids.length ? 'cells' : 'rings'; AR.ids = a.ids || []; AR.editing = false;
+  AR.mode = a.ids && a.ids.length ? 'cells' : 'rings'; AR.ids = a.ids || []; AR.editing = false; AR.custom = !!a.custom;
   AR.shape = a.shape && a.shape.length >= 3 ? a.shape.map(([lo, la]) => [lonToX(lo), latToY(la)]) : null;
   setTitle(a.name); titleLock = { mx: V.mx, my: V.my, z: V.z };
   if (S.d3) { S.d3 = false; }
@@ -1156,7 +1160,7 @@ function area3d() {
   }
   for (const a of areas) {
     const polys = a.cells.filter(c => c.n).map(c => ringToMerc(c.ring));
-    if (polys.length && inPolys(polys, V.mx, V.my)) return { polys, name: a.name, pin: { lon: a.lon, lat: a.lat } };
+    if (polys.length && inPolys(polys, V.mx, V.my)) return { polys, name: a.name, custom: !!a.custom, pin: { lon: a.lon, lat: a.lat } };
   }
   return null;
 }
@@ -1215,7 +1219,7 @@ function drawAreas(ctx) {
     }
     ctx.restore();
   }
-  if (AR.pin && S.pin) { const [x, y] = toScr(lonToX(AR.pin.lon), latToY(AR.pin.lat)); drawPinHead(ctx, x, y); taken.push([x - 12, y - 32, x + 12, y + 2]); drawPinName(ctx, x, y, AR.name, taken); }
+  if (AR.pin && S.pin) { const [x, y] = toScr(lonToX(AR.pin.lon), latToY(AR.pin.lat)); drawPinHead(ctx, x, y); taken.push([x - 12, y - 32, x + 12, y + 2]); drawPinName(ctx, x, y, pinLabel(AR.name, AR.custom), taken); }
   ctx.restore();
   return taken;
 }
@@ -1607,7 +1611,7 @@ function finishDrawing() {
   const ll = d.pts.map(([x, y]) => [+xToLon(x).toFixed(6), +yToLat(y).toFixed(6)]);
   // The pin goes to the middle of the shape (for its name, and in 3D).
   const cx = d.pts.reduce((a, p) => a + p[0], 0) / d.pts.length, cy = d.pts.reduce((a, p) => a + p[1], 0) / d.pts.length;
-  AR.pin = { lon: xToLon(cx), lat: yToLat(cy) }; AR.mode = 'cells'; AR.ids = []; AR.data = null; AR.id = null; AR.name = ''; AR.rings = 0; AR.shape = d.pts;
+  AR.pin = { lon: xToLon(cx), lat: yToLat(cy) }; AR.mode = 'cells'; AR.ids = []; AR.data = null; AR.id = null; AR.name = ''; AR.rings = 0; AR.shape = d.pts; AR.custom = false;
   const pin = AR.pin; pinName().then(n => { if (AR.pin === pin && !AR.name) { AR.name = n; draw(); } });
   fetchArea({ poly: ll }); ui(); draw();
 }

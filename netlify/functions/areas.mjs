@@ -16,7 +16,7 @@ function clean(a) {
   if (!a || typeof a !== 'object' || !/^[\w-]{1,40}$/.test(a.id || '') || !byId(a.src)) return null;
   const cells = Array.isArray(a.cells) ? a.cells.slice(0, 400) : [];
   return {
-    id: a.id, src: a.src, name: String(a.name || 'Area').slice(0, 120), lon: num(a.lon), lat: num(a.lat), rings: Math.max(0, Math.min(20, num(a.rings) || 0)), t: Date.now(),
+    id: a.id, src: a.src, name: String(a.name || 'Area').slice(0, 120), custom: !!a.custom, lon: num(a.lon), lat: num(a.lat), rings: Math.max(0, Math.min(20, num(a.rings) || 0)), t: Date.now(),
     shape: Array.isArray(a.shape) ? a.shape.slice(0, 500).filter(p => Array.isArray(p) && num(p[0]) != null && num(p[1]) != null).map(p => [num(p[0]), num(p[1])]) : null,
     ids: Array.isArray(a.ids) ? a.ids.slice(0, 2000).map(String).filter(x => /^-?\d+_-?\d+$/.test(x)) : null,
     cells: cells.map(c => ({
@@ -45,7 +45,7 @@ export default async req => {
     if (body && body.rename && !body.id) {
       const name = String(body.name || '').trim().slice(0, 120);
       if (!name) return json({ error: 'empty name' }, 400);
-      await store.setJSON(KEY, list.map(a => (a.id === body.rename ? { ...a, name } : a)));
+      await store.setJSON(KEY, list.map(a => (a.id === body.rename ? { ...a, name, custom: true } : a)));
       return json({ ok: true });
     }
     if (body && 'landing' in body && !body.id) {
