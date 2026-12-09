@@ -118,3 +118,9 @@ canvas[hidden],.ov[hidden]{display:none}
 .areas .ren{padding:4px 2px}.areas .ren input{width:100%;font:inherit;font-weight:700;font-size:14px;color:inherit;background:var(--field,transparent);border:1px solid var(--acc);border-radius:8px;padding:6px 8px;min-height:36px}
 .areas .ren small{display:block;color:var(--mute);font-size:12.5px;margin-top:2px}
 .areas .sm{min-width:34px}
+/* Tabs: one short panel at a time under the fixed header. */
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:12px 0 -10px;border-top:1px solid var(--line);padding-top:8px}
+.tabs button{font:inherit;font-weight:700;font-size:14px;color:var(--mute);background:transparent;border:0;border-bottom:3px solid transparent;min-height:42px;cursor:pointer}
+.tabs button[aria-selected=true]{color:var(--acc);border-bottom-color:var(--acc)}
+.tabs button:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.panel>.sec:first-child{border-top:0;margin-top:0;padding-top:8px}

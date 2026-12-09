@@ -20,8 +20,14 @@
     <button type="submit" aria-label="Search">Go</button>
   </form>
   <ul class="results" id="results" hidden></ul>
+  <nav class="tabs" role="tablist" aria-label="Options">
+    <button role="tab" id="tab-area" aria-controls="p-area" data-tab="area" aria-selected="true">Area</button>
+    <button role="tab" id="tab-view" aria-controls="p-view" data-tab="view" aria-selected="false">View</button>
+    <button role="tab" id="tab-relief" aria-controls="p-relief" data-tab="relief" aria-selected="false">Relief</button>
+  </nav>
   </header>
 
+  <section class="panel" id="p-area" role="tabpanel" aria-labelledby="tab-area">
   <div class="sec" id="areaSec">
     <h2>Detailed area <small>50 cm</small></h2>
     <div id="areaOff" class="hint"></div>
@@ -52,6 +58,13 @@
   </div>
 
   <div class="sec">
+    <h2>Data here</h2>
+    <div class="source" id="source"></div>
+    <div class="dl" id="dl" hidden><span id="dlText"></span><i><b id="dlBar"></b></i></div>
+  </div>
+  </section>
+  <section class="panel" id="p-view" role="tabpanel" aria-labelledby="tab-view" hidden>
+  <div class="sec">
     <h2>Surface</h2>
     <div class="seg three" role="group" aria-label="Surface">
       <button id="vDTM" aria-pressed="true">Bare earth<small>no trees</small></button>
@@ -77,6 +90,8 @@
     <div class="rng"><span>Relief opacity</span><output id="opO"></output><input id="op" type="range" min="0" max="1" step="0.05" value="1"></div>
   </div>
 
+  </section>
+  <section class="panel" id="p-relief" role="tabpanel" aria-labelledby="tab-relief" hidden>
   <div class="sec">
     <h2>Relief rendering</h2>
     <div class="chips" id="modes">
@@ -111,11 +126,7 @@
     <div class="rng" data-for="lrm"><span>Relief range</span><output id="rgO"></output><input id="rg" type="range" min="0.1" max="2" step="0.05" value="0.5"></div>
   </div>
 
-  <div class="sec">
-    <h2>Data here</h2>
-    <div class="source" id="source"></div>
-    <div class="dl" id="dl" hidden><span id="dlText"></span><i><b id="dlBar"></b></i></div>
-  </div>
+  </section>
 </aside>
 
 <main class="stage" id="stage">

@@ -1356,8 +1356,21 @@ document.querySelectorAll('#lights button').forEach(b => b.onclick = () => {
   const l = LIGHTS[b.dataset.l]; S.light = b.dataset.l; S.az = l.az; S.alt = l.alt;
   $('#az').value = S.az; $('#alt').value = S.alt; after();
 });
+/* Tabs */
+function showTab(t) {
+  document.querySelectorAll('.tabs [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
+  document.querySelectorAll('.panel').forEach(p => (p.hidden = p.id !== 'p-' + t));
+  try { localStorage.setItem('lidar-tab', t); } catch {}
+}
+document.querySelectorAll('.tabs [data-tab]').forEach(b => b.onclick = () => { showTab(b.dataset.tab); $('#tray').scrollTop = 0; });
+$('.tabs').addEventListener('keydown', e => {
+  const tabs = [...document.querySelectorAll('.tabs [data-tab]')], i = tabs.indexOf(document.activeElement);
+  if (i < 0 || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
+  const n = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length]; n.focus(); n.click();
+});
+try { const t = localStorage.getItem('lidar-tab'); if (t) showTab(t); } catch {}
 $('#opPos').onclick = () => { S.opn = 'pos'; after(); }; $('#opNeg').onclick = () => { S.opn = 'neg'; after(); };
-$('#pinBtn').onclick = $('#pinTool').onclick = () => { if (S.d3) { S.d3 = false; ui(); draw(); } setPinning(!AR.pinning); };
+$('#pinBtn').onclick = $('#pinTool').onclick = () => { showTab('area'); if (S.d3) { S.d3 = false; ui(); draw(); } setPinning(!AR.pinning); };
 $('#pinCancel').onclick = () => setPinning(false);
 $('#areaMove').onclick = () => setPinning(true);
 $('#areaClear').onclick = () => { AR.pin = null; AR.data = null; AR.id = null; AR.name = ''; AR.seq++; invalidateBoxes(); ui(); draw(); };
