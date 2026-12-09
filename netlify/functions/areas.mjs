@@ -17,6 +17,8 @@ function clean(a) {
   const cells = Array.isArray(a.cells) ? a.cells.slice(0, 400) : [];
   return {
     id: a.id, src: a.src, name: String(a.name || 'Area').slice(0, 120), lon: num(a.lon), lat: num(a.lat), rings: Math.max(0, Math.min(20, num(a.rings) || 0)), t: Date.now(),
+    shape: Array.isArray(a.shape) ? a.shape.slice(0, 500).filter(p => Array.isArray(p) && num(p[0]) != null && num(p[1]) != null).map(p => [num(p[0]), num(p[1])]) : null,
+    ids: Array.isArray(a.ids) ? a.ids.slice(0, 2000).map(String).filter(x => /^-?\d+_-?\d+$/.test(x)) : null,
     cells: cells.map(c => ({
       ring: (Array.isArray(c.ring) ? c.ring : []).slice(0, 8).map(p => [num(p[0]), num(p[1])]),
       units: (Array.isArray(c.units) ? c.units : []).slice(0, 4).map(u => ({ coll: String(u.coll).slice(0, 30), num: String(u.num).slice(0, 30) })),

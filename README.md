@@ -12,7 +12,10 @@ For full 50 cm detail, **drop a pin**: it shows the 1 km DGT square it falls in.
 squares around it (3 × 3, then rounding off towards a circle: 9, 21, 37… squares), **−** removes one.
 Nothing downloads until you press **Load this area**. The panel shows how many sheets that costs and
 warns when the area is bigger than this device handles comfortably (estimated from the memory the
-browser reports, or a cautious guess where it reports none). Loaded areas are kept in a list to reopen
+browser reports, or a cautious guess where it reports none). Areas that don't suit a circle (a valley, a ridge) can be **drawn**: click points around it (finish on the first
+point, double-click or Enter); every 1 km square the shape touches is chosen. **Edit squares** then adds or
+removes single squares with a tap, for drawn and ring areas alike. The outline is kept with the area.
+Loaded areas are kept in a list to reopen
 or view in 3D; a ★ marks the one the app opens on (and HOME goes to).
 
 The search box also takes coordinates in any common form: decimal degrees, degrees-minutes-seconds,

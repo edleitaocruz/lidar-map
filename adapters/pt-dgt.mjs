@@ -15,7 +15,7 @@ const PT_BOX = [-9.6, 36.9, -6.15, 42.2];
 const MAX_SHEETS_PER_VIEW = 120;   // 2 m sheets for one "load this screen" request
 
 const coll = (surf, level) => `${surf === 'dsm' ? 'MDS' : 'MDT'}-${level}`;
-const MAX_RINGS = 8;
+const MAX_RINGS = 8, MAX_CELLS = 400;
 const sheetRect = m => [m.x0, m.y0 - m.h * m.ry, m.x0 + m.w * m.rx, m.y0];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const intersects = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
@@ -110,19 +110,38 @@ export default {
     return { cached: false, bytes: bytes.length, w: t.w, h: t.h };
   },
 
-  /** The 1 km sheet squares around a point, out to `rings` rings, rounded towards a circle
-   *  (a cell is in when di² + dj² ≤ (rings + ½)²). Lists, per square, the 50 cm sheets DGT has
-   *  there and whether each is already stored. Searches DGT only for ground not listed before. */
-  async area({ lon, lat, rings }) {
-    const k = clamp(Math.round(Number(rings) || 0), 0, MAX_RINGS);
-    const [E, N] = toPT(lon, lat), ci = Math.floor(E / 1000), cj = Math.floor(N / 1000);
-    const rect = [(ci - k) * 1000 + 1, (cj - k) * 1000 + 1, (ci + k + 1) * 1000 - 1, (cj + k + 1) * 1000 - 1];
+  /** The 1 km sheet squares of an area, chosen one of three ways:
+   *    { lon, lat, rings }  the square under a pin plus rings around it, rounded towards a circle
+   *                         (a cell is in when di² + dj² ≤ (rings + ½)²)
+   *    { poly: [[lon,lat],…] }  every square a drawn shape touches
+   *    { ids: ['i_j',…] }       exactly these squares (ids from an earlier answer)
+   *  plus optionally toggle: [lon, lat] to add or remove the square at that point.
+   *  Lists, per square, the 50 cm sheets DGT has there and whether each is stored. Searches DGT only for
+   *  ground not listed before. */
+  async area({ lon, lat, rings, poly, ids, toggle }) {
+    let set, k = 0, center;
+    if (Array.isArray(poly) && poly.length >= 3) {
+      set = cellsInPolygon(poly.map(([x, y]) => toPT(x, y)));
+    } else if (Array.isArray(ids) && ids.length) {
+      set = new Set(ids.filter(id => /^-?\d+_-?\d+$/.test(id)));
+    } else {
+      k = clamp(Math.round(Number(rings) || 0), 0, MAX_RINGS);
+      const [E, N] = toPT(lon, lat), ci = Math.floor(E / 1000), cj = Math.floor(N / 1000);
+      set = new Set(); center = [ci, cj];
+      for (let dj = -k; dj <= k; dj++) for (let di = -k; di <= k; di++) if (di * di + dj * dj <= (k + 0.5) ** 2) set.add(`${ci + di}_${cj + dj}`);
+    }
+    if (toggle) { const [E, N] = toPT(toggle[0], toggle[1]), id = `${Math.floor(E / 1000)}_${Math.floor(N / 1000)}`; if (set.has(id)) set.delete(id); else set.add(id); }
+    if (!set.size) return { rings: k, maxRings: MAX_RINGS, cells: [], ids: [], maxCells: MAX_CELLS, mbPerSheet: 10, measured: false };
+    if (set.size > MAX_CELLS) { const e = new Error(`That shape covers ${set.size} squares; the most is ${MAX_CELLS}. Draw a smaller one.`); e.code = 'too-big'; throw e; }
+    const list = [...set].map(id => id.split('_').map(Number));
+    if (!center) center = [Math.round(list.reduce((a, c) => a + c[0], 0) / list.length), Math.round(list.reduce((a, c) => a + c[1], 0) / list.length)];
+    const rect = [Math.min(...list.map(c => c[0])) * 1000 + 1, Math.min(...list.map(c => c[1])) * 1000 + 1, (Math.max(...list.map(c => c[0])) + 1) * 1000 - 1, (Math.max(...list.map(c => c[1])) + 1) * 1000 - 1];
     const sheets = await getStoreFor('sheets'), byCell = {};
     for (const surf of this.surfaces) {
       const c = coll(surf, '50cm');
       let idx = await readIndex(c, rect);
       if (!covered(idx.searched, rect)) {
-        // Search two rings wider than asked, so the next "+" usually needs no new search.
+        // Search two squares wider than asked, so growing the area usually needs no new search.
         const m = 2000, bbox = ptRectToLonLat([rect[0] - m, rect[1] - m, rect[2] + m, rect[3] + m]);
         let items;
         try { items = await dgt.search(c, bbox); } catch (e) { await remember(e); throw e; }
@@ -136,15 +155,14 @@ export default {
       }
     }
     const cells = [];
-    for (let dj = k; dj >= -k; dj--) for (let di = -k; di <= k; di++) {
-      if (di * di + dj * dj > (k + 0.5) ** 2) continue;
-      const i = ci + di, j = cj + dj, e = byCell[`${i}_${j}`] || {}, units = [];
+    for (const [i, j] of list.sort((a, b) => b[1] - a[1] || a[0] - b[0])) {
+      const e = byCell[`${i}_${j}`] || {}, units = [];
       for (const surf of this.surfaces) if (e[surf]) units.push({ surf, ...e[surf], stored: !!(await sheets.getJSON(`${e[surf].coll}/${e[surf].num}/meta`)) });
       const ring = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([a, b]) => fromPT(a * 1000, b * 1000).map(v => +v.toFixed(6)));
-      cells.push({ di, dj, ring, units });
+      cells.push({ id: `${i}_${j}`, di: i - center[0], dj: j - center[1], ring, units });
     }
     const st = await (await getStoreFor('dgt')).getJSON('stats-50cm');
-    return { rings: k, maxRings: MAX_RINGS, cells, mbPerSheet: st && st.n ? Math.round(st.bytes / st.n / 1e5) / 10 : 10, measured: !!(st && st.n) };
+    return { rings: k, maxRings: MAX_RINGS, maxCells: MAX_CELLS, ids: cells.map(c => c.id), cells, mbPerSheet: st && st.n ? Math.round(st.bytes / st.n / 1e5) / 10 : 10, measured: !!(st && st.n) };
   },
 
   /** Everything stored: per collection, the sheet numbers and their size on disk, plus the map pieces. */
@@ -313,6 +331,23 @@ function covered(rects, r) {
 async function pool(items, n, fn) {
   let i = 0;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
+}
+
+/** Ids ('i_j') of the 1 km squares a polygon (PT-TM06 metres) touches: a corner inside the shape, a shape
+ *  point inside the square, or an edge crossing. */
+function cellsInPolygon(pts) {
+  const inPoly = (x, y) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
+  const cross = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])); return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b); };
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), out = new Set();
+  const i0 = Math.floor(Math.min(...xs) / 1000), i1 = Math.floor(Math.max(...xs) / 1000), j0 = Math.floor(Math.min(...ys) / 1000), j1 = Math.floor(Math.max(...ys) / 1000);
+  if ((i1 - i0 + 1) * (j1 - j0 + 1) > 40000) { const e = new Error('That shape is far too big. Draw a smaller one.'); e.code = 'too-big'; throw e; }
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const x0 = i * 1000, y0 = j * 1000, x1 = x0 + 1000, y1 = y0 + 1000, sq = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    let hit = sq.some(([x, y]) => inPoly(x, y)) || pts.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+    for (let a = 0; !hit && a < pts.length; a++) for (let b = 0; !hit && b < 4; b++) hit = cross(pts[a], pts[(a + 1) % pts.length], sq[b], sq[(b + 1) % 4]);
+    if (hit) out.add(`${i}_${j}`);
+  }
+  return out;
 }
 
 function ptRectToLonLat(r) {

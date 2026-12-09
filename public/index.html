@@ -40,19 +40,28 @@
     <h2>Detailed area <small>50 cm</small></h2>
     <div id="areaOff" class="hint"></div>
     <div id="areaNone">
-      <button id="pinBtn" class="wide">Drop a pin</button>
-      <p class="hint" id="pinHint">Tap the map where you want the 50 cm detail. You see its 1 km square before anything downloads.</p>
+      <div class="two-btn">
+        <button id="pinBtn" class="wide">Drop a pin</button>
+        <button id="drawBtn" class="wide alt">Draw a shape</button>
+      </div>
+      <p class="hint" id="pinHint"><b>Pin:</b> tap the map, then grow rings of 1 km squares around it. <b>Shape:</b> click points around a valley or any outline; every square it touches is chosen. Nothing downloads before you press Load.</p>
     </div>
     <div id="areaPin" hidden>
       <div class="pinbar">
         <button id="areaMove" class="pinmove"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2C8.1 2 5 5.1 5 9c0 5.2 7 13 7 13s7-7.8 7-13c0-3.9-3.1-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>Move pin</button>
         <button id="areaClear" class="pinremove"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>Remove pin</button>
       </div>
-      <div class="rings">
+      <div class="shaperow" id="shapeRow" hidden><b id="shapeTxt"></b><small id="shapeSub"></small></div>
+      <div class="rings" id="ringsRow">
         <button id="ringLess" aria-label="Remove the outer ring">−</button>
         <div><b id="ringTxt"></b><small id="ringSub"></small></div>
         <button id="ringMore" aria-label="Add a ring of squares">+</button>
       </div>
+      <div class="two-btn editrow">
+        <button id="editBtn" class="wide alt" aria-pressed="false">Edit squares</button>
+        <button id="redrawBtn" class="wide alt">Draw a shape</button>
+      </div>
+      <p class="hint" id="editHint" hidden>Tap squares on the map to add or remove them. Click <b>Done</b> when finished.</p>
       <p class="cost" id="areaCost"></p>
       <div class="row">
         <button id="areaLoad" class="primary">Load this area</button>
@@ -177,6 +186,7 @@
   <div class="ov attrib" id="attrib"></div>
   <div class="ov busy" id="busy" hidden></div>
   <div class="ov pinning" id="pinning" hidden>Tap the map to drop the pin · <button id="pinCancel">Cancel</button></div>
+  <div class="ov pinning" id="drawing" hidden><span id="drawTxt">Click points around the area</span> · <button id="drawUndo">Undo point</button> <button id="drawDone">Finish</button> <button id="drawCancel">Cancel</button></div>
 </main>
 </div>
 <script src="app.js" type="module"></script>

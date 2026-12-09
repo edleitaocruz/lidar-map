@@ -168,3 +168,10 @@ button.wide.alt:disabled{opacity:.45;cursor:not-allowed}
   .app.collapsed{grid-template-rows:100dvh}
   .app.collapsed .stage{height:100dvh}
 }
+.two-btn{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.editrow{margin-top:10px}
+button.wide.alt[aria-pressed=true]{background:var(--acc);color:var(--accInk)}
+.shaperow{text-align:center}.shaperow b{display:block;font-size:16px}.shaperow small{display:block;color:var(--mute);font-size:12.5px}
+#over.draw{cursor:crosshair}#over.edit{cursor:pointer}
+[hidden]{display:none!important}
+#drawing{top:56px}

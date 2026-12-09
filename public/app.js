@@ -973,7 +973,12 @@ function retryPending(newData = false) {
 }
 
 /* ---------- detailed areas: pin, rings of 1 km squares, load, saved list ---------- */
-const AR = { pinning: false, pin: null, rings: 0, data: null, checking: false, err: null, id: null, name: '', seq: 0 };
+const AR = { pinning: false, pin: null, rings: 0, data: null, checking: false, err: null, id: null, name: '', seq: 0,
+  mode: 'rings',        // 'rings': pin + rings; 'cells': chosen squares (drawn shape, edited)
+  ids: [],              // the chosen squares in 'cells' mode
+  drawing: null,        // { pts: [[mx,my]…], hover: [mx,my] } while drawing a shape
+  editing: false,       // tapping squares adds or removes them
+  shape: null };        // the drawn outline, [[mx,my]…], shown over its squares
 let areas = [];                                   // saved areas, from /api/areas
 let landing = null;                               // id of the saved area the app opens on
 const areaProg = new Map();                       // area id -> { name, done, total, failed }
@@ -1006,7 +1011,7 @@ const BUDGET = (() => {
 })();
 
 let areaT = 0;
-function fetchArea() {
+function fetchArea(extra = null) {
   clearTimeout(areaT);
   AR.checking = true; AR.err = null; ui();
   areaT = setTimeout(async () => {
@@ -1016,15 +1021,19 @@ function fetchArea() {
     if (!src) { if ((AR.waits = (AR.waits || 0) + 1) < 40) setTimeout(fetchArea, 500); else { AR.checking = false; AR.err = 'No detailed data source answered for this place.'; ui(); } return; }
     AR.waits = 0;
     try {
-      const r = await fetch(`/api/area?src=${src}&lon=${AR.pin.lon.toFixed(6)}&lat=${AR.pin.lat.toFixed(6)}&rings=${AR.rings}`), j = await r.json();
+      const r = AR.mode === 'cells'
+        ? await fetch(`/api/area?src=${src}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: AR.ids, ...(extra || {}) }) })
+        : await fetch(`/api/area?src=${src}&lon=${AR.pin.lon.toFixed(6)}&lat=${AR.pin.lat.toFixed(6)}&rings=${AR.rings}`);
+      const j = await r.json();
       if (seq !== AR.seq) return;
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       AR.data = { ...j, src };
+      if (AR.mode === 'cells') AR.ids = j.ids;
       // Fetch the area's place names now, so they are ready when you look.
       const b = boxOf(j.cells.flatMap(c => ringToMerc(c.ring))); labelItems(b[0], b[1], b[2], b[3], 14);
     } catch (e) { if (seq === AR.seq) AR.err = e.message; }
     if (seq === AR.seq) { AR.checking = false; invalidateBoxes(); ui(); draw(); }
-  }, 120);
+  }, extra ? 0 : 120);
 }
 
 function areaSummary() {
@@ -1037,7 +1046,7 @@ function areaSummary() {
 }
 
 function placePin(lon, lat) {
-  AR.pin = { lon, lat }; AR.rings = 0; AR.data = null; AR.id = null; AR.name = ''; AR.pinning = false;
+  AR.pin = { lon, lat }; AR.rings = 0; AR.data = null; AR.id = null; AR.name = ''; AR.pinning = false; AR.mode = 'rings'; AR.ids = []; AR.editing = false; AR.shape = null;
   cvOver.classList.remove('pin');
   const pin = AR.pin; pinName().then(n => { if (AR.pin === pin && !AR.name) { AR.name = n; draw(); } });
   fetchArea(); draw();
@@ -1061,7 +1070,7 @@ async function loadArea() {
   stop2m();
   areaQ = [...areaQ.filter(q => q.area !== id && !units.some(u => unitKey(u) === unitKey(q))), ...units];
   areaProg.set(id, { name: AR.name, done: 0, total: units.length, failed: 0 });
-  const rec = { id, src: d.src, name: AR.name, lon: AR.pin.lon, lat: AR.pin.lat, rings: AR.rings, cells: d.cells.map(c => ({ ring: c.ring, units: c.units.map(u => ({ coll: u.coll, num: u.num })) })) };
+  const rec = { id, src: d.src, name: AR.name, lon: AR.pin.lon, lat: AR.pin.lat, rings: AR.rings, ids: AR.mode === 'cells' ? d.ids : null, shape: AR.shape ? AR.shape.map(([x, y]) => [+xToLon(x).toFixed(6), +yToLat(y).toFixed(6)]) : null, cells: d.cells.map(c => ({ ring: c.ring, units: c.units.map(u => ({ coll: u.coll, num: u.num })) })) };
   try { await fetch('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rec) }); } catch {}
   setTitle(AR.name); titleLock = { mx: V.mx, my: V.my, z: V.z };
   await refreshAreas();
@@ -1120,6 +1129,8 @@ function openArea(a) {
   V.mx = (b[0] + b[2]) / 2; V.my = (b[1] + b[3]) / 2;
   V.z = clamp(Math.log2(WORLD / (256 * Math.max((b[2] - b[0]) / W, (b[3] - b[1]) / H) * 1.25)), 3, 18);
   AR.pin = { lon: a.lon, lat: a.lat }; AR.rings = a.rings; AR.id = a.id; AR.name = a.name; AR.data = null; AR.pinning = false;
+  AR.mode = a.ids && a.ids.length ? 'cells' : 'rings'; AR.ids = a.ids || []; AR.editing = false;
+  AR.shape = a.shape && a.shape.length >= 3 ? a.shape.map(([lo, la]) => [lonToX(lo), latToY(la)]) : null;
   setTitle(a.name); titleLock = { mx: V.mx, my: V.my, z: V.z };
   if (S.d3) { S.d3 = false; }
   fetchArea(); ui(); draw(); idle();
@@ -1187,6 +1198,23 @@ function drawAreas(ctx) {
     ctx.setLineDash([]);
   }
   const taken = [];
+  if (AR.pin && AR.shape && !AR.drawing && S.grid) {
+    // The drawn outline over its squares.
+    ctx.save(); ctx.setLineDash([8, 5]); ctx.lineWidth = 2; ctx.strokeStyle = '#4fb6c2'; ctx.beginPath();
+    AR.shape.forEach(([mx, my], i) => { const [x, y] = toScr(mx, my); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); ctx.stroke(); ctx.restore();
+  }
+  if (AR.drawing) {
+    const d = AR.drawing, P = d.pts.map(p => toScr(p[0], p[1]));
+    ctx.save(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#4fb6c2'; ctx.fillStyle = 'rgba(79,182,194,0.14)';
+    if (P.length) {
+      ctx.beginPath(); P.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      if (d.hover) { const h = toScr(d.hover[0], d.hover[1]); ctx.lineTo(h[0], h[1]); }
+      if (P.length >= 3) { ctx.closePath(); ctx.fill(); }
+      ctx.stroke();
+      P.forEach(([x, y], i) => { ctx.beginPath(); ctx.arc(x, y, i === 0 && P.length >= 3 ? 7 : 4.5, 0, 7); ctx.fillStyle = i === 0 ? '#4fb6c2' : '#fff'; ctx.fill(); ctx.strokeStyle = '#0c1a1c'; ctx.lineWidth = 1.5; ctx.stroke(); });
+    }
+    ctx.restore();
+  }
   if (AR.pin && S.pin) { const [x, y] = toScr(lonToX(AR.pin.lon), latToY(AR.pin.lat)); drawPinHead(ctx, x, y); taken.push([x - 12, y - 32, x + 12, y + 2]); drawPinName(ctx, x, y, AR.name, taken); }
   ctx.restore();
   return taken;
@@ -1199,14 +1227,21 @@ function areaUi() {
   $('#areaOff').textContent = !detail ? 'There is no detailed survey here that this app can download yet (mainland Portugal and Madeira for now). The map shows the coarse global terrain.'
     : !detail.ready ? (detail.message || 'The detailed data is not available right now.')
     : !detail.areas ? `${detail.name} is shown directly, at ${detail.resolution}: nothing to pin or download here. 50 cm areas exist only where the DGT LiDAR covers (mainland Portugal).` : '';
-  $('#areaNone').hidden = !!AR.pin || off;
+  $('#areaNone').hidden = !!AR.pin || off || !!AR.drawing;
+  $('#drawBtn').disabled = !can; $('#drawing').hidden = !AR.drawing;
+  if (AR.drawing) { const n = AR.drawing.pts.length; $('#drawTxt').textContent = n < 3 ? `Click points around the area (${n} so far)` : `${n} points · click the first point, double-click or press Enter to finish`; $('#drawDone').disabled = n < 3; $('#drawUndo').disabled = !n; }
+  cvOver.classList.toggle('draw', !!AR.drawing); cvOver.classList.toggle('edit', AR.editing);
   $('#pinBtn').setAttribute('aria-pressed', AR.pinning); $('#pinBtn').textContent = AR.pinning ? 'Tap the map… (cancel)' : 'Drop a pin';
   $('#pinTool').setAttribute('aria-pressed', AR.pinning); $('#pinTool').disabled = !can && !AR.pin;
   $('#pinning').hidden = !AR.pinning;
   $('#areaMove').setAttribute('aria-pressed', AR.pinning); $('#areaMove').lastChild.textContent = AR.pinning ? 'Tap the map…' : 'Move pin';
   $('#areaPin').hidden = !AR.pin;
   if (AR.pin) {
-    const sm = areaSummary(), k = AR.rings, side = 2 * k + 1;
+    const sm = areaSummary(), k = AR.rings, side = 2 * k + 1, cellsMode = AR.mode === 'cells';
+    $('#ringsRow').hidden = cellsMode; $('#shapeRow').hidden = !cellsMode;
+    if (cellsMode) { $('#shapeTxt').textContent = sm ? `${sm.cells} square${sm.cells === 1 ? '' : 's'}` : 'Checking…'; $('#shapeSub').textContent = 'your own shape · tap Edit squares to change it'; }
+    $('#editBtn').setAttribute('aria-pressed', AR.editing); $('#editBtn').textContent = AR.editing ? 'Done' : 'Edit squares'; $('#editHint').hidden = !AR.editing;
+    $('#areaMove').hidden = cellsMode; $('#areaClear').lastChild.textContent = cellsMode ? 'Remove shape' : 'Remove pin';
     $('#ringLess').disabled = k <= 0; $('#ringMore').disabled = k >= (AR.data?.maxRings ?? 8);
     $('#ringTxt').textContent = sm ? `${sm.cells} square${sm.cells > 1 ? 's' : ''}` : k ? 'Checking…' : '1 square';
     $('#ringSub').textContent = k ? `about ${side} km across · ring ${k}` : '1 × 1 km · press + to grow';
@@ -1556,10 +1591,36 @@ $('#opPos').onclick = () => { S.opn = 'pos'; after(); }; $('#opNeg').onclick = (
 $('#pinBtn').onclick = $('#pinTool').onclick = () => { showTab('area'); setTray(true); if (S.d3) { S.d3 = false; ui(); draw(); } setPinning(!AR.pinning); };
 $('#pinCancel').onclick = () => setPinning(false);
 $('#areaMove').onclick = () => setPinning(!AR.pinning);
-$('#areaClear').onclick = () => { AR.pin = null; AR.data = null; AR.id = null; AR.name = ''; AR.seq++; invalidateBoxes(); ui(); draw(); };
+$('#areaClear').onclick = () => { AR.shape = null; AR.editing = false; AR.mode = 'rings'; AR.ids = []; AR.pin = null; AR.data = null; AR.id = null; AR.name = ''; AR.seq++; invalidateBoxes(); ui(); draw(); };
 $('#ringMore').onclick = () => { AR.rings = Math.min(AR.data?.maxRings ?? 8, AR.rings + 1); fetchArea(); };
 $('#ringLess').onclick = () => { AR.rings = Math.max(0, AR.rings - 1); fetchArea(); };
-$('#areaLoad').onclick = () => loadArea();
+$('#areaLoad').onclick = () => { AR.editing = false; loadArea(); };
+/* Drawing a shape and editing squares */
+function startDrawing() {
+  if (S.d3) { S.d3 = false; ui(); }
+  showTab('area'); setTray(true); setPinning(false);
+  AR.editing = false; AR.drawing = { pts: [], hover: null }; ui(); draw();
+}
+function finishDrawing() {
+  const d = AR.drawing; if (!d || d.pts.length < 3) return;
+  AR.drawing = null;
+  const ll = d.pts.map(([x, y]) => [+xToLon(x).toFixed(6), +yToLat(y).toFixed(6)]);
+  // The pin goes to the middle of the shape (for its name, and in 3D).
+  const cx = d.pts.reduce((a, p) => a + p[0], 0) / d.pts.length, cy = d.pts.reduce((a, p) => a + p[1], 0) / d.pts.length;
+  AR.pin = { lon: xToLon(cx), lat: yToLat(cy) }; AR.mode = 'cells'; AR.ids = []; AR.data = null; AR.id = null; AR.name = ''; AR.rings = 0; AR.shape = d.pts;
+  const pin = AR.pin; pinName().then(n => { if (AR.pin === pin && !AR.name) { AR.name = n; draw(); } });
+  fetchArea({ poly: ll }); ui(); draw();
+}
+$('#drawBtn').onclick = $('#redrawBtn').onclick = startDrawing;
+$('#drawCancel').onclick = () => { AR.drawing = null; ui(); draw(); };
+$('#drawUndo').onclick = () => { if (AR.drawing) { AR.drawing.pts.pop(); ui(); draw(); } };
+$('#drawDone').onclick = finishDrawing;
+$('#editBtn').onclick = () => {
+  AR.editing = !AR.editing;
+  // Editing turns a ring area into chosen squares.
+  if (AR.editing && AR.mode === 'rings' && AR.data) { AR.mode = 'cells'; AR.ids = AR.data.ids || []; }
+  ui(); draw();
+};
 $('#areaList').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.cancel) { $('#areaList .confirm')?.remove(); return ui(); }
@@ -1599,6 +1660,10 @@ for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op', 'hr', 'dep']) {
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
   if (e.key === 'Escape' && AR.pinning) { setPinning(false); return; }
+  if (AR.drawing && e.key === 'Escape') { AR.drawing = null; ui(); draw(); return; }
+  if (AR.drawing && e.key === 'Enter') { finishDrawing(); return; }
+  if (AR.drawing && e.key === 'Backspace') { e.preventDefault(); AR.drawing.pts.pop(); ui(); draw(); return; }
+  if (AR.editing && e.key === 'Escape') { AR.editing = false; ui(); draw(); return; }
   if (e.key === 'Escape' && !$('#settings').hidden) { setSettings(false); return; }
   if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) { toggleFs(); return; }
   if (e.key === '[') { setTray($('.app').classList.contains('collapsed')); return; }
@@ -1655,15 +1720,28 @@ cvOver.addEventListener('pointermove', e => {
     pts.set(e.pointerId, [e.offsetX, e.offsetY]);
     if (tap && Math.hypot(e.offsetX - tap.x, e.offsetY - tap.y) > 6) tap.moved = true;
   }
+  // While drawing, the line follows the pointer (only the overlay is redrawn).
+  if (AR.drawing && !pts.size) { AR.drawing.hover = toWld(e.offsetX, e.offsetY); requestAnimationFrame(paintOver); }
   readout(e.offsetX, e.offsetY);
 });
 const up2 = e => {
   if (AR.pinning && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') { const [mx, my] = toWld(tap.x, tap.y); placePin(xToLon(mx), yToLat(my)); }
+  else if (AR.drawing && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') {
+    const d = AR.drawing, [mx, my] = toWld(tap.x, tap.y), first = d.pts[0] && toScr(d.pts[0][0], d.pts[0][1]), last = d.pts.length && toScr(...d.pts[d.pts.length - 1]);
+    if (first && d.pts.length >= 3 && Math.hypot(first[0] - tap.x, first[1] - tap.y) < 14) finishDrawing();       // closed on the first point
+    else if (!last || Math.hypot(last[0] - tap.x, last[1] - tap.y) > 5) { d.pts.push([mx, my]); ui(); draw(); }
+  }
+  else if (AR.editing && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup' && !AR.checking) {
+    const [mx, my] = toWld(tap.x, tap.y); fetchArea({ toggle: [+xToLon(mx).toFixed(6), +yToLat(my).toFixed(6)] });
+  }
   if (pts.size <= 1) tap = null;
   pts.delete(e.pointerId); if (pts.size < 2) pinch0 = null; if (!pts.size) { swiping = false; interacting = false; cvOver.classList.remove('drag'); draw(); idle(); } };
 cvOver.addEventListener('pointerup', up2); cvOver.addEventListener('pointercancel', up2);
 cvOver.addEventListener('wheel', e => { e.preventDefault(); settle(); setZoom(V.z - e.deltaY * 0.002, e.offsetX, e.offsetY); }, { passive: false });
-cvOver.addEventListener('dblclick', e => { if (!AR.pinning) setZoom(V.z + 1, e.offsetX, e.offsetY); });
+cvOver.addEventListener('dblclick', e => {
+  if (AR.drawing) { if (AR.drawing.pts.length >= 3) finishDrawing(); return; }
+  if (!AR.pinning && !AR.editing) setZoom(V.z + 1, e.offsetX, e.offsetY);
+});
 
 function readout(px, py) {
   const [mx, my] = toWld(px, py), ws = res() / DPR;
