@@ -4,6 +4,7 @@
 //   POST  {rename: id, name} rename one
 //   POST  {landing: id} choose the area the app opens on (null for none)
 //   DELETE ?id=…        remove one from the list (downloaded data is kept)
+//   DELETE ?id=…&data=1 also delete its downloaded 50 cm sheets that no other saved area uses
 import { byId } from '../../adapters/index.mjs';
 import { json } from '../../lib/http.mjs';
 import { getStoreFor } from '../../lib/store.mjs';
@@ -26,11 +27,13 @@ function clean(a) {
 export default async req => {
   const store = await getStoreFor('areas'), list = (await store.getJSON(KEY)) || [];
   if (req.method === 'GET') {
-    const out = [];
+    const out = [], uses = new Map();
+    for (const a of list) for (const u of new Set(a.cells.flatMap(c => c.units.map(u => `${u.coll}/${u.num}`)))) uses.set(u, (uses.get(u) || 0) + 1);
     for (const a of list) {
       const src = byId(a.src), units = a.cells.flatMap(c => c.units), st = src && src.stored ? await src.stored(units) : units.map(() => false);
       let i = 0;
-      out.push({ ...a, cells: a.cells.map(c => ({ ring: c.ring, n: c.units.length, s: c.units.reduce(acc => acc + (st[i++] ? 1 : 0), 0) })), stored: st.filter(Boolean).length, total: units.length });
+      const own = units.filter((u, k) => st[k] && uses.get(`${u.coll}/${u.num}`) === 1).length;
+      out.push({ ...a, cells: a.cells.map(c => ({ ring: c.ring, n: c.units.length, s: c.units.reduce(acc => acc + (st[i++] ? 1 : 0), 0) })), stored: st.filter(Boolean).length, total: units.length, own });
     }
     const landing = (await store.getJSON('landing')) || null;
     return json({ areas: out.sort((x, y) => y.t - x.t), landing: list.some(a => a.id === landing) ? landing : null });
@@ -55,9 +58,17 @@ export default async req => {
     return json({ ok: true });
   }
   if (req.method === 'DELETE') {
-    const id = new URL(req.url).searchParams.get('id');
-    await store.setJSON(KEY, list.filter(x => x.id !== id));
-    return json({ ok: true });
+    const q = new URL(req.url).searchParams, id = q.get('id'), gone = list.find(x => x.id === id), rest = list.filter(x => x.id !== id);
+    await store.setJSON(KEY, rest);
+    let freed = 0, deleted = 0;
+    if (gone && q.get('data') === '1') {
+      // Only sheets that no remaining saved area needs.
+      const kept = new Set(rest.flatMap(a => a.cells.flatMap(c => c.units.map(u => `${u.coll}/${u.num}`))));
+      const units = [...new Map(gone.cells.flatMap(c => c.units).filter(u => !kept.has(`${u.coll}/${u.num}`)).map(u => [`${u.coll}/${u.num}`, u])).values()];
+      const src = byId(gone.src);
+      if (src && src.deleteUnits && units.length) { freed = await src.deleteUnits(units); deleted = units.length; }
+    }
+    return json({ ok: true, deleted, freed });
   }
   return json({ error: 'method not allowed' }, 405);
 };

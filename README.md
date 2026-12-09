@@ -23,6 +23,12 @@ Hillshade has five times of day (dawn, morning, midday, afternoon, dusk) with th
 height and colours, or a custom light. The gear button on the map holds place names, the pin, the area squares and relief opacity (each set
 separately in 2D and 3D; names and squares start off in 3D). Names are drawn flat at a fixed size, also in 3D.
 A north arrow turns with the 3D view; click it to face north.
+Place names come through the app's own server (`/api/labels`), which keeps them and falls back to another
+OpenStreetMap Overpass server when one is busy (`OVERPASS_URLS` to change the list).
+
+Settings also shows what is stored and can delete 50 cm sheets no saved area uses, or all 2 m terrain.
+Removing a saved area offers to delete its downloaded data too (sheets other saved areas use are kept).
+The full-screen button (or F) fills the screen; Esc leaves it.
 
 ## Run it on your own computer
 

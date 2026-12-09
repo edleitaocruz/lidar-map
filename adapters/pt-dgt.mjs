@@ -147,6 +147,37 @@ export default {
     return { rings: k, maxRings: MAX_RINGS, cells, mbPerSheet: st && st.n ? Math.round(st.bytes / st.n / 1e5) / 10 : 10, measured: !!(st && st.n) };
   },
 
+  /** Everything stored: per collection, the sheet numbers and their size on disk, plus the map pieces. */
+  async storage() {
+    const sheets = await getStoreFor('sheets'), tiles = await getStoreFor('tiles'), out = { colls: {}, tiles: { count: 0, bytes: 0 } };
+    for (const { key, size } of await sheets.list('')) {
+      const [c, num, part] = key.split('/'); if (!part || part === 'item') continue;
+      const e = (out.colls[c] ||= { sheets: {}, bytes: 0 });
+      const sh = (e.sheets[num] ||= { bytes: 0, stored: false });
+      sh.bytes += size || 0; e.bytes += size || 0; if (part === 'meta') sh.stored = true;
+    }
+    for (const { size } of await tiles.list('')) { out.tiles.count++; out.tiles.bytes += size || 0; }
+    return out;
+  },
+
+  /** Deletes stored sheets ({ coll, num }) and the map pieces made from them. Returns bytes freed (0 if unknown). */
+  async deleteUnits(units) {
+    const sheets = await getStoreFor('sheets'), tiles = await getStoreFor('tiles');
+    let freed = 0;
+    const want = new Set(units.map(u => `${u.coll}/${u.num}/`));
+    for (const { key, size } of await sheets.list('')) {
+      const pre = key.split('/').slice(0, 2).join('/') + '/';
+      if (want.has(pre) && !key.endsWith('/item')) { await sheets.del(key); freed += size || 0; }
+    }
+    // Pieces drawn from a deleted 50 cm sheet have its number after "~"; pieces from 2 m sheets are dropped by area.
+    const nums = new Set(units.filter(u => u.coll.endsWith('50cm')).map(u => u.num)), has2m = units.some(u => u.coll.endsWith('2m'));
+    for (const { key, size } of await tiles.list('')) {
+      const fine = key.includes('~') ? key.split('~')[1].split('.') : [];
+      if (fine.some(n => nums.has(n)) || (has2m && !fine.length)) { await tiles.del(key); freed += size || 0; }
+    }
+    return freed;
+  },
+
   /** Whether each sheet is stored, for a list of { coll, num }. */
   async stored(units) {
     const sheets = await getStoreFor('sheets');

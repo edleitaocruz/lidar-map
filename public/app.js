@@ -453,29 +453,23 @@ function drawBase(ctx, cw, ch, wx0, wy0, ws) {
 /* ---------- place names, drawn from OpenStreetMap (Overpass), no API key ---------- */
 // Places are fetched per zoom-12 tile (about 10 km) and kept in memory.
 const LBL_Z = 12, lblTiles = new Map(), lblQueue = [];
+let lblErr = '';
 let lblBusy = false;
 const PLACE_RANK = { city: [0, 9, 17], town: [1, 10, 15.5], village: [2, 12, 14], suburb: [3, 13, 13], hamlet: [4, 13.5, 13], neighbourhood: [5, 14.5, 12.5], locality: [6, 14.5, 12.5], isolated_dwelling: [7, 15, 12], peak: [5, 13, 12.5], archaeological_site: [4, 13, 12.5], ruins: [6, 14, 12] };
 function lblFetchNext() {
   if (lblBusy || !lblQueue.length) return;
   const key = lblQueue.shift(), t = lblTiles.get(key); if (!t || t.st !== 'queued') return lblFetchNext();
   lblBusy = true; t.st = 'loading';
-  const [x, y] = key.split('/').map(Number), n = 2 ** LBL_Z;
-  const w = x / n * 360 - 180, e = (x + 1) / n * 360 - 180;
-  const lat = k => Math.atan(Math.sinh(Math.PI * (1 - 2 * k / n))) / D2R, N = lat(y), Sx = lat(y + 1);
-  const b = `${Sx.toFixed(5)},${w.toFixed(5)},${N.toFixed(5)},${e.toFixed(5)}`;
-  const q = `[out:json][timeout:25];(node["place"~"^(city|town|village|hamlet|suburb|neighbourhood|locality|isolated_dwelling)$"]["name"](${b});node["natural"="peak"]["name"](${b});nwr["historic"~"^(archaeological_site|ruins)$"]["name"](${b}););out center 400;`;
-  fetch(CFG.labels.url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
-    .then(r => (r.ok ? r.json() : Promise.reject(new Error('overpass ' + r.status))))
+  const [x, y] = key.split('/').map(Number);
+  // Through the app's own server, which keeps the names and tries another OpenStreetMap server when one is busy.
+  fetch(`/api/labels?x=${x}&y=${y}`, { signal: AbortSignal.timeout(100000) })
+    .then(r => (r.ok ? r.json() : r.json().then(j => Promise.reject(new Error(j.error || 'labels ' + r.status)))))
     .then(j => {
-      t.items = (j.elements || []).map(el => {
-        const tg = el.tags || {}, kind = tg.place || (tg.natural === 'peak' ? 'peak' : tg.historic);
-        const la = el.lat ?? el.center?.lat, lo = el.lon ?? el.center?.lon;
-        return la == null ? null : { name: tg.name, kind, mx: lonToX(lo), my: latToY(la), ele: tg.ele };
-      }).filter(Boolean);
-      t.st = 'ok'; draw();
+      t.items = j.items.map(it => ({ name: it.name, kind: it.kind, mx: lonToX(it.lon), my: latToY(it.lat), ele: it.ele }));
+      t.st = 'ok'; lblErr = ''; lblUi(); draw();
     })
-    .catch(() => { t.st = 'error'; t.retry = Date.now() + 30000; })
-    .finally(() => { lblBusy = false; setTimeout(lblFetchNext, 1100); });
+    .catch(e => { t.st = 'error'; t.retry = Date.now() + 20000; lblErr = e.message; lblUi(); setTimeout(draw, 20500); })
+    .finally(() => { lblBusy = false; setTimeout(lblFetchNext, 50); });
 }
 /** Draws place names for a box into ctx (cw×ch px at ws metres per px); scale enlarges text for 3D textures. */
 /** Place names worth showing at map zoom z inside a Mercator box, most important first (fetches missing label tiles). */
@@ -487,7 +481,7 @@ function labelItems(x0, y0, x1, y1, z) {
   const items = [];
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
     const key = `${tx}/${ty}`; let t = lblTiles.get(key);
-    if (!t || (t.st === 'error' && Date.now() > t.retry)) { t = { st: 'queued' }; lblTiles.set(key, t); lblQueue.push(key); }
+    if (!t || (t.st === 'error' && Date.now() > t.retry)) { t = { st: 'queued' }; lblTiles.set(key, t); lblQueue.unshift(key); }
     if (t.st === 'ok') items.push(...t.items);
   }
   lblFetchNext();
@@ -1176,7 +1170,7 @@ function areaUi() {
   // Saved areas
   $('#pinShow').checked = S.pin;
   $('#savedH').hidden = !areas.length; $('#landHint').hidden = !areas.length;  $('#grid').checked = S.grid;
-  if (!$('#areaList .ren')) $('#areaList').innerHTML = areas.map(a => {
+  if (!$('#areaList .ren') && !$('#areaList .confirm')) $('#areaList').innerHTML = areas.map(a => {
     const p = areaProg.get(a.id), squares = a.cells.filter(c => c.n).length;
     const st = p && p.done < p.total ? `downloading ${p.done} of ${p.total}` : a.stored >= a.total ? 'all stored' : `${a.stored} of ${a.total} sheets stored`;
     const home = a.id === landing;
@@ -1419,7 +1413,36 @@ document.querySelectorAll('#lights button').forEach(b => b.onclick = () => {
   $('#az').value = S.az; $('#alt').value = S.alt; after();
 });
 /* Settings (gear) */
-function setSettings(open) { $('#settings').hidden = !open; $('#gear').setAttribute('aria-expanded', open); }
+function setSettings(open) { $('#settings').hidden = !open; $('#gear').setAttribute('aria-expanded', open); if (open) { storageUi(); lblUi(); } }
+const fmtBytes = b => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : Math.max(0, Math.round(b / 1e3)) + ' kB');
+let sto = null;
+async function storageUi() {
+  const src = (detail || lastDetail)?.id || 'pt-dgt';
+  try { const r = await fetch(`/api/storage?src=${src}`); sto = r.ok ? await r.json() : null; } catch { sto = null; }
+  if (!sto) { $('#stoText').textContent = 'Could not read what is stored.'; return; }
+  $('#stoText').innerHTML = `50 cm in saved areas: <b>${fmtBytes(sto.inAreas.bytes)}</b> (${sto.inAreas.count} sheets)<br>50 cm not in a saved area: <b>${fmtBytes(sto.unused50.bytes)}</b> (${sto.unused50.count})<br>2 m terrain: <b>${fmtBytes(sto.m2.bytes)}</b> (${sto.m2.count}) · map pieces: ${fmtBytes(sto.tiles.bytes)}`;
+  $('#clean50').disabled = !sto.unused50.count; $('#clean2m').disabled = !sto.m2.count;
+}
+async function clean(kind, btn) {
+  const old = btn.textContent; btn.disabled = true; btn.textContent = 'Deleting…';
+  const keep = AR.data ? AR.data.cells.flatMap(c => c.units.map(u => ({ coll: u.coll, num: u.num }))) : [];
+  const r = await fetch(`/api/storage?src=${(detail || lastDetail)?.id || 'pt-dgt'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clean: kind, keep }) }).then(r => r.json()).catch(() => ({}));
+  btn.textContent = r.ok ? `Deleted ${r.deleted} sheet${r.deleted === 1 ? '' : 's'}, ${fmtBytes(r.freed)} freed` : 'Could not delete';
+  setTimeout(() => { btn.textContent = old; storageUi(); }, 2500);
+  if (r.deleted) { tiles.clear(); q2 = null; if (AR.pin) fetchArea(); draw(); }
+}
+$('#clean50').onclick = e => clean('unused50', e.currentTarget);
+$('#clean2m').onclick = e => clean('all2m', e.currentTarget);
+function lblUi() { $('#lblStat').hidden = !lblErr; $('#lblStat').textContent = lblErr ? `Place names could not load just now (${lblErr}). Trying again in a moment.` : ''; }
+
+/* Full screen (button or F) */
+function toggleFs() {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else document.documentElement.requestFullscreen().catch(() => {});
+}
+$('#fs').hidden = !document.fullscreenEnabled;
+$('#fs').onclick = toggleFs;
+document.addEventListener('fullscreenchange', () => { $('#fs').setAttribute('aria-pressed', !!document.fullscreenElement); $('#fs').setAttribute('aria-label', document.fullscreenElement ? 'Leave full screen' : 'Full screen'); });
 $('#gear').onclick = e => { e.stopPropagation(); setSettings($('#settings').hidden); };
 $('#settings').addEventListener('pointerdown', e => e.stopPropagation());
 document.addEventListener('pointerdown', () => { if (!$('#settings').hidden) setSettings(false); });
@@ -1455,7 +1478,8 @@ $('#ringLess').onclick = () => { AR.rings = Math.max(0, AR.rings - 1); fetchArea
 $('#areaLoad').onclick = () => loadArea();
 $('#areaList').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
-  const a = areas.find(x => x.id === (b.dataset.go || b.dataset.a3 || b.dataset.del || b.dataset.home || b.dataset.ren)); if (!a) return;
+  if (b.dataset.cancel) { $('#areaList .confirm')?.remove(); return ui(); }
+  const a = areas.find(x => x.id === (b.dataset.go || b.dataset.a3 || b.dataset.del || b.dataset.home || b.dataset.ren || b.dataset.delx || b.dataset.delk)); if (!a) return;
   if (b.dataset.ren) return renameArea(a, b.closest('li'));
   if (b.dataset.home) {
     landing = landing === a.id ? null : a.id; ui();
@@ -1463,8 +1487,18 @@ $('#areaList').onclick = async e => {
     return;
   }
   if (b.dataset.del) {
-    await fetch(`/api/areas?id=${encodeURIComponent(a.id)}`, { method: 'DELETE' }).catch(() => {});
-    if (AR.id === a.id) AR.id = null;
+    // Ask first, inside the row: remove from the list only, or also delete its downloaded data.
+    const li = b.closest('li'), mb = Math.round(a.own * ((AR.data && AR.data.mbPerSheet) || 10));
+    li.innerHTML = `<div class="confirm"><b>Remove “${esc(a.name)}”?</b>` +
+      (a.own ? `<button class="danger" data-delx="${esc(a.id)}">Remove and delete its data<br><small>${a.own} sheet${a.own > 1 ? 's' : ''}, about ${mb >= 1000 ? (mb / 1000).toFixed(1) + ' GB' : mb + ' MB'}. Sheets other saved areas use are kept.</small></button>` : '') +
+      `<button data-delk="${esc(a.id)}">${a.own ? 'Remove from the list, keep the data' : 'Remove from the list'}</button><button data-cancel="1">Cancel</button></div>`;
+    return;
+  }
+  if (b.dataset.delx || b.dataset.delk) {
+    b.disabled = true; b.textContent = b.dataset.delx ? 'Deleting…' : 'Removing…';
+    const r = await fetch(`/api/areas?id=${encodeURIComponent(a.id)}${b.dataset.delx ? '&data=1' : ''}`, { method: 'DELETE' }).then(r => r.json()).catch(() => ({}));
+    if (AR.id === a.id) { AR.id = null; if (b.dataset.delx) { AR.data = null; fetchArea(); } }
+    if (r.deleted) { tiles.clear(); draw(); }
     return refreshAreas();
   }
   openArea(a);
@@ -1480,6 +1514,7 @@ document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
   if (e.key === 'Escape' && AR.pinning) { setPinning(false); return; }
   if (e.key === 'Escape' && !$('#settings').hidden) { setSettings(false); return; }
+  if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) { toggleFs(); return; }
   if (e.key === 'p' || e.key === 'P') { S.pin = !S.pin; ui(); S.d3 ? G3.render() : draw(); return; }
   if (e.key === 'g' || e.key === 'G') { S.grid = !S.grid; $('#grid').checked = S.grid; after(); return; }
   if (e.key === 't' || e.key === 'T') { const a = surfacesHere(); if (a.includes('dsm') && a.includes('dtm')) setSurf(S.surf === 'dsm' ? 'dtm' : 'dsm'); }

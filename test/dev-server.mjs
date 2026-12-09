@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.env.LOCAL_STORE ||= '/tmp/lidar-store';
+process.env.OVERPASS_URLS ||= 'http://localhost:8888/fake/overpass-busy,http://localhost:8888/fake/overpass';   // first one busy: tests the fallback
 process.env.DGT_BASE ||= 'http://localhost:9100';
 process.env.DGT_AUTH_BASE ||= 'http://127.0.0.1:9100';
 if (!process.env.NO_CREDS) { process.env.DGT_EMAIL ||= 'test@example.pt'; process.env.DGT_PASSWORD ||= 'secret'; }
@@ -58,6 +59,7 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'image/png', ...cors });
     return res.end(rgbPNG(512, 512, (c, r) => (Math.abs(c - 256) < 70 && Math.abs(r - 256) < 12) ? (Math.abs(c - 256) < 66 && Math.abs(r - 256) < 8 ? [40, 40, 40, 255] : [255, 255, 255, 230]) : [0, 0, 0, 0], true));
   }
+  if (url.pathname === '/fake/overpass-busy') { res.writeHead(429, cors); return res.end('busy'); }
   if (url.pathname === '/fake/overpass') {
     const els = [
       { type: 'node', lat: 40.0996, lon: -8.4917, tags: { historic: 'archaeological_site', name: 'Ruínas de Conímbriga' } },
