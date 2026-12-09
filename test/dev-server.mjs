@@ -86,6 +86,16 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'image/png', ...cors });
     return res.end(rgbPNG(512, 512, (c, r) => (Math.abs(c - 256) < 70 && Math.abs(r - 256) < 12) ? (Math.abs(c - 256) < 66 && Math.abs(r - 256) < 8 ? [40, 40, 40, 255] : [255, 255, 255, 230]) : [0, 0, 0, 0], true));
   }
+  // FAKE_MADEIRA=ws: the main list is empty and each terrain model sits under its own workspace address (unprefixed names).
+  const mws = /^\/fake\/madeira\/(EL_[\w]+)\/wcs$/.exec(url.pathname);
+  if (mws && url.searchParams.get('request') === 'GetCapabilities') {
+    const ws = mws[1], known = { EL_modelodigitalterreno_madeira10m: ['mdt_madeira_10m', 'MDT Madeira', [-17.3, 32.6, -16.6, 32.9]], EL_mdt_portosanto5m: ['mdt_ps', 'MDT', [-16.45, 32.98, -16.25, 33.12]] }[ws];
+    if (!known || process.env.FAKE_MADEIRA !== 'ws') { res.writeHead(404); return res.end('no such workspace'); }
+    res.writeHead(200, { 'Content-Type': 'application/xml' });
+    return res.end(`<wcs:WCS_Capabilities xmlns:wcs="http://www.opengis.net/wcs" xmlns:gml="http://www.opengis.net/gml"><wcs:CoverageOfferingBrief><wcs:name>${known[0]}</wcs:name><wcs:label>${known[1]}</wcs:label><wcs:lonLatEnvelope><gml:pos>${known[2][0]} ${known[2][1]}</gml:pos><gml:pos>${known[2][2]} ${known[2][3]}</gml:pos></wcs:lonLatEnvelope></wcs:CoverageOfferingBrief></wcs:WCS_Capabilities>`);
+  }
+  if (mws) url.pathname = '/fake/madeira/wcs';
+  if (url.pathname === '/fake/madeira/ows' && process.env.FAKE_MADEIRA === 'ws') { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end('<wcs:WCS_Capabilities xmlns:wcs="http://www.opengis.net/wcs"><wcs:ContentMetadata/></wcs:WCS_Capabilities>'); }
   if (url.pathname === '/fake/madeira/ows') {
     const cov = (name, label, b) => `<wcs:CoverageOfferingBrief><wcs:name>${name}</wcs:name><wcs:label>${label}</wcs:label><wcs:lonLatEnvelope srsName="urn:ogc:def:crs:OGC:1.3:CRS84"><gml:pos>${b[0]} ${b[1]}</gml:pos><gml:pos>${b[2]} ${b[3]}</gml:pos></wcs:lonLatEnvelope></wcs:CoverageOfferingBrief>`;
     res.writeHead(200, { 'Content-Type': 'application/xml' });
@@ -93,7 +103,7 @@ http.createServer(async (req, res) => {
   }
   if (url.pathname === '/fake/madeira/wcs') {
     const q = url.searchParams, b = (q.get('bbox') || '').split(',').map(Number), w = +q.get('width'), h = +q.get('height');
-    if (q.get('coverage').includes('portosanto') && q.get('interpolation')) { res.writeHead(400, { 'Content-Type': 'application/xml' }); return res.end('<ServiceExceptionReport><ServiceException>Interpolation method not supported</ServiceException></ServiceExceptionReport>'); }
+    if ((q.get('coverage') || '').includes('portosanto') && q.get('interpolation')) { res.writeHead(400, { 'Content-Type': 'application/xml' }); return res.end('<ServiceExceptionReport><ServiceException>Interpolation method not supported</ServiceException></ServiceExceptionReport>'); }
     const R = 6378137, z = new Float32Array(w * h), rx = (b[2] - b[0]) / w, ry = (b[3] - b[1]) / h;
     for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) { const X = b[0] + (c + 0.5) * rx, Y = b[3] - (r + 0.5) * ry; z[r * w + c] = madeiraGround(X / R * 180 / Math.PI, (2 * Math.atan(Math.exp(Y / R)) - Math.PI / 2) * 180 / Math.PI); }
     res.writeHead(200, { 'Content-Type': 'image/tiff' }); return res.end(geoTiff(w, h, z, b[0], b[3], rx, ry));

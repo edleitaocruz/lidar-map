@@ -20,46 +20,98 @@ const release = () => { inflight--; const n = waiting.shift(); if (n) n(); };
 
 const tag = (xml, name) => [...xml.matchAll(new RegExp(`<(?:\\w+:)?${name}[^>]*>([\\s\\S]*?)</(?:\\w+:)?${name}>`, 'g'))].map(m => m[1].trim());
 
-/** The server's elevation layers: [{ name, label, res, box: [w,s,e,n] }], finest first. Cached for 6 hours. */
+// Workspaces the regional catalogues name for terrain models; each has its own WCS address.
+const WORKSPACES = () => (process.env.MADEIRA_WORKSPACES || 'EL_modelodigitalterreno_madeira10m,EL_modelodigitalterreno_madeira5m,EL_mdt_madeira5m,EL_mdt_madeira10m,EL_mdt_portosanto5m,EL_mdt_portosanto10m,EL_modelodigitalterreno_portosanto5m,EL_modelodigitalterreno_portosanto10m').split(',').map(x => x.trim()).filter(Boolean);
+let debugDir = null;              // set by diagnose(): raw answers are saved there
+
+/** Coverages in one WCS capabilities answer (1.0.0 or 2.0.x), as { name, label, box }. */
+function parseCaps(xml) {
+  const out = [];
+  for (const brief of tag(xml, 'CoverageOfferingBrief')) {           // WCS 1.0.0
+    const pos = tag(brief, 'pos').map(p => p.split(/\s+/).map(Number));
+    if (pos.length < 2) continue;
+    out.push({ name: tag(brief, 'name')[0] || '', label: tag(brief, 'label')[0] || '', box: [Math.min(pos[0][0], pos[1][0]), Math.min(pos[0][1], pos[1][1]), Math.max(pos[0][0], pos[1][0]), Math.max(pos[0][1], pos[1][1])], v: '1.0.0' });
+  }
+  for (const sum of tag(xml, 'CoverageSummary')) {                   // WCS 2.0.x
+    const lo = (tag(sum, 'LowerCorner')[0] || '').split(/\s+/).map(Number), hi = (tag(sum, 'UpperCorner')[0] || '').split(/\s+/).map(Number);
+    if (lo.length < 2 || hi.length < 2) continue;
+    out.push({ name: tag(sum, 'CoverageId')[0] || '', label: tag(sum, 'Title')[0] || '', box: [lo[0], lo[1], hi[0], hi[1]], v: '2.0.1' });
+  }
+  return out.filter(c => c.name && c.box.every(Number.isFinite));
+}
+
+async function caps(url, label) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  const xml = await r.text();
+  if (debugDir) { const fs = await import('node:fs'); fs.mkdirSync(debugDir, { recursive: true }); fs.writeFileSync(`${debugDir}/${label}.xml`, xml); }
+  return { ok: r.ok, status: r.status, xml };
+}
+
+/** The server's elevation layers: [{ name, label, res, box, url }], finest first. Looks in the main list, then in
+ *  each terrain workspace's own WCS. Cached for 6 hours; the last list that worked is kept for when the server is down. */
 async function findLayers() {
   if (layers && Date.now() - layersT < 6 * 3600e3) return layers;
-  const store = await getStoreFor('madeira');
-  try {
-    const r = await fetch(`${BASE()}/ows?service=WCS&version=1.0.0&request=GetCapabilities`, { signal: AbortSignal.timeout(20000) });
-    if (!r.ok) throw new Error(`Madeira server answered ${r.status}`);
-    const xml = await r.text(), out = [];
-    for (const brief of tag(xml, 'CoverageOfferingBrief')) {
-      const name = tag(brief, 'name')[0] || '', label = tag(brief, 'label')[0] || '', text = `${name} ${label}`;
-      if (!ELEV.test(text) || NOT.test(text)) continue;
-      const pos = tag(brief, 'pos').map(p => p.split(/\s+/).map(Number));
-      if (pos.length < 2 || pos.some(p => p.length < 2 || p.some(v => !Number.isFinite(v)))) continue;
-      const box = [Math.min(pos[0][0], pos[1][0]), Math.min(pos[0][1], pos[1][1]), Math.max(pos[0][0], pos[1][0]), Math.max(pos[0][1], pos[1][1])];
-      if (box[0] > BOX[2] || box[2] < BOX[0] || box[1] > BOX[3] || box[3] < BOX[1]) continue;
+  const store = await getStoreFor('madeira'), found = [], notes = [];
+  const take = (list, url, ws) => {
+    for (const c of list) {
+      const text = `${ws || ''} ${c.name} ${c.label}`;
+      if (!(ELEV.test(text) || /mdt|terreno/i.test(ws || '')) || NOT.test(`${c.name} ${c.label}`)) continue;
+      if (c.box[0] > BOX[2] || c.box[2] < BOX[0] || c.box[1] > BOX[3] || c.box[3] < BOX[1]) continue;
+      if (found.some(f => f.name === c.name && f.url === url)) continue;
       const m = text.match(/(\d+(?:[.,]\d+)?)\s*m(?![a-z])/i);
-      out.push({ name, label, res: m ? Number(m[1].replace(',', '.')) : 10, box });
+      found.push({ name: c.name, label: c.label, res: m ? Number(m[1].replace(',', '.')) : 10, box: c.box, url, v: c.v });
     }
-    if (!out.length) throw new Error('No terrain model found on the Madeira server');
-    layers = out.sort((a, b) => a.res - b.res); layersT = Date.now(); layersErr = null;
+  };
+  try {
+    for (const v of ['1.0.0', '2.0.1']) {
+      try { const r = await caps(`${BASE()}/ows?service=WCS&version=${v}&request=GetCapabilities`, `main-${v}`); const l = parseCaps(r.xml); notes.push(`main list (WCS ${v}): ${r.status}, ${l.length} layers`); take(l, `${BASE()}/wcs`); }
+      catch (e) { notes.push(`main list (WCS ${v}): ${e.message}`); }
+      if (found.length) break;
+    }
+    for (const ws of WORKSPACES()) {
+      if (found.some(f => f.url.includes(`/${ws}/`))) continue;
+      for (const v of ['1.0.0', '2.0.1']) {
+        try {
+          const r = await caps(`${BASE()}/${ws}/wcs?service=WCS&version=${v}&request=GetCapabilities`, `${ws}-${v}`);
+          const l = r.ok ? parseCaps(r.xml) : []; notes.push(`${ws} (WCS ${v}): ${r.status}, ${l.length} layers`);
+          const before = found.length; take(l, `${BASE()}/${ws}/wcs`, ws);
+          if (found.length > before) break;
+        } catch (e) { notes.push(`${ws} (WCS ${v}): ${e.message}`); }
+      }
+    }
+    lastNotes = notes;
+    if (!found.length) throw new Error('No terrain model found on the Madeira server');
+    layers = found.sort((a, b) => a.res - b.res); layersT = Date.now(); layersErr = null;
     await store.setJSON('layers', { layers, t: layersT });
   } catch (e) {
-    layersErr = e.message;
-    const old = await store.getJSON('layers');          // the last list that worked
-    if (old) { layers = old.layers; layersT = Date.now() - 5.5 * 3600e3; }
+    layersErr = e.message; lastNotes = notes;
+    const old = await store.getJSON('layers');
+    if (old && old.layers.every(l => l.url)) { layers = old.layers; layersT = Date.now() - 5.5 * 3600e3; }
     else throw e;
   }
   return layers;
 }
+let lastNotes = [];
 
 /** Asks for one coverage over a Web Mercator box, 256 × 256, as GeoTIFF. Returns the heights (NaN for no data). */
 async function getCoverage(layer, b, interp = true) {
-  const q = new URLSearchParams({ service: 'WCS', version: '1.0.0', request: 'GetCoverage', coverage: layer.name, crs: 'EPSG:3857', response_crs: 'EPSG:3857', bbox: b.join(','), width: '256', height: '256', format: 'GeoTIFF' });
-  if (interp) q.set('interpolation', 'bilinear');
+  let q;
+  if (layer.v === '2.0.1') {
+    // WCS 2.0: subset and output in Web Mercator (GeoServer's CRS extension), scaled to 256 × 256.
+    q = new URLSearchParams({ service: 'WCS', version: '2.0.1', request: 'GetCoverage', coverageId: layer.name, format: 'image/tiff', subsettingCrs: 'http://www.opengis.net/def/crs/EPSG/0/3857', outputCrs: 'http://www.opengis.net/def/crs/EPSG/0/3857', scaleSize: 'i(256),j(256)' });
+    q.append('subset', `X(${b[0]},${b[2]})`); q.append('subset', `Y(${b[1]},${b[3]})`);
+    if (interp) q.set('interpolation', 'http://www.opengis.net/def/interpolation/OGC/1/linear');
+  } else {
+    q = new URLSearchParams({ service: 'WCS', version: '1.0.0', request: 'GetCoverage', coverage: layer.name, crs: 'EPSG:3857', response_crs: 'EPSG:3857', bbox: b.join(','), width: '256', height: '256', format: 'GeoTIFF' });
+    if (interp) q.set('interpolation', 'bilinear');
+  }
   await slot();
   try {
-    const r = await fetch(`${BASE()}/wcs?${q}`, { signal: AbortSignal.timeout(30000) });
+    const r = await fetch(`${layer.url || BASE() + '/wcs'}?${q}`, { signal: AbortSignal.timeout(30000) });
     const type = r.headers.get('content-type') || '', buf = new Uint8Array(await r.arrayBuffer());
     if (!r.ok || !/tiff|octet/.test(type)) {
       const msg = new TextDecoder().decode(buf.subarray(0, 400)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      if (debugDir) { const fs = await import('node:fs'); fs.mkdirSync(debugDir, { recursive: true }); fs.writeFileSync(`${debugDir}/getcoverage-error.txt`, `${layer.url}?${q}\n\n${new TextDecoder().decode(buf)}`); }
       if (interp && /interpol/i.test(msg)) return getCoverage(layer, b, false);
       throw new Error(`Madeira server: ${msg || r.status}`);
     }
@@ -113,10 +165,12 @@ export default {
   },
 
   /** For `node local.mjs --test-madeira`: what was found, and one sample tile over Funchal. */
-  async diagnose() {
-    const l = await findLayers();
+  async diagnose(dir) {
+    debugDir = dir;
     console.log(`Server: ${BASE()}`);
-    for (const x of l) console.log(`  layer ${x.name}  "${x.label}"  ${x.res} m  box ${x.box.map(v => v.toFixed(3)).join(',')}`);
+    let l;
+    try { l = await findLayers(); } finally { for (const n of lastNotes) console.log('  ' + n); if (dir) console.log(`Raw answers saved in ${dir}`); }
+    for (const x of l) console.log(`  layer ${x.name}  "${x.label}"  ${x.res} m  WCS ${x.v}  ${x.url}`);
     if (layersErr) console.log(`  (using the last saved list: ${layersErr})`);
     const z = 13, lon = -16.91, lat = 32.65, n = 2 ** z;
     const tx = Math.floor((lon + 180) / 360 * n), ty = Math.floor((1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * n);
