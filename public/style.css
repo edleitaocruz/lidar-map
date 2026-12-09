@@ -3,7 +3,7 @@
    PICTURE: the relief map itself, full height, raking light over buried walls.
    COLOUR and TYPE: Conímbriga limestone on dark schist; one mosaic-teal accent; Archivo throughout.
    LAYOUT: tool tray left, map right; under 760px map first, tray below. */
-:root{color-scheme:light dark;--bg:light-dark(#f3efe6,#151917);--panel:light-dark(#fbf9f4,#1c211f);--ink:light-dark(#1c1f1d,#e9e4d8);--mute:light-dark(#5d625d,#a3a89f);--line:light-dark(#dcd5c6,#2e3532);--acc:light-dark(#11707c,#4fb6c2);--accInk:light-dark(#fff,#0c1a1c);--warn:light-dark(#8a4b0f,#e6a75a);--map:#101311}
+:root{color-scheme:light dark;--danger:light-dark(#b3261e,#ff6f61);--bg:light-dark(#f3efe6,#151917);--panel:light-dark(#fbf9f4,#1c211f);--ink:light-dark(#1c1f1d,#e9e4d8);--mute:light-dark(#5d625d,#a3a89f);--line:light-dark(#dcd5c6,#2e3532);--acc:light-dark(#11707c,#4fb6c2);--accInk:light-dark(#fff,#0c1a1c);--warn:light-dark(#8a4b0f,#e6a75a);--map:#101311}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
@@ -144,5 +144,7 @@ button.wide.alt:disabled{opacity:.45;cursor:not-allowed}
 .areas .confirm{grid-column:1/-1;padding:8px 2px 10px;font-size:13.5px}
 .areas .confirm b{display:block;margin-bottom:6px}
 .areas .confirm button{display:block;width:100%;text-align:left;border:1px solid var(--line);border-radius:9px;min-height:40px;padding:6px 10px;margin-top:6px;font-weight:600}
-.areas .confirm .danger{border-color:var(--warn);color:var(--warn)}
+.areas .confirm .danger{border-color:var(--danger);color:var(--danger)}
 .tools #fs svg{display:block;margin:auto}
+.settings .row.sto button:not(:disabled){border-color:var(--danger);color:var(--danger)}
+.areas .confirm .danger:hover,.settings .row.sto button:not(:disabled):hover{background:var(--danger);color:#fff}

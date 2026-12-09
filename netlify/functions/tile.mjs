@@ -8,7 +8,7 @@ export default async (req, context) => {
   const a = byId(src);
   if (!a || !a.surfaces.includes(surf) || ![z, x, y].every(Number.isInteger) || z < 0 || z > 22) return json({ error: 'bad tile' }, 400);
   try {
-    const r = await a.tile(surf, z, x, y);
+    const r = await a.tile(surf, z, x, y, { fineOnly: new URL(req.url).searchParams.get('f') === '1' });
     // Tiles change when an area is loaded, so the browser must not keep its own copy.
     if (r.status === 'ok') return new Response(r.png, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store', ...(r.partial ? { 'X-Tile-Partial': r.partial } : {}) } });
     return new Response(null, { status: 204, headers: { 'X-Tile-Status': r.status, 'Cache-Control': 'no-store' } });

@@ -164,17 +164,21 @@ export default {
   async deleteUnits(units) {
     const sheets = await getStoreFor('sheets'), tiles = await getStoreFor('tiles');
     let freed = 0;
-    const want = new Set(units.map(u => `${u.coll}/${u.num}/`));
-    for (const { key, size } of await sheets.list('')) {
-      const pre = key.split('/').slice(0, 2).join('/') + '/';
-      if (want.has(pre) && !key.endsWith('/item')) { await sheets.del(key); freed += size || 0; }
-    }
+    // Each sheet is its meta plus nbx × nby blocks: delete exactly those, several at a time.
+    await pool(units, 8, async u => {
+      const m = await sheets.getJSON(`${u.coll}/${u.num}/meta`); if (!m) return;
+      const keys = [];
+      for (let by = 0; by < m.nby; by++) for (let bx = 0; bx < m.nbx; bx++) keys.push(`${u.coll}/${u.num}/b${bx}_${by}`);
+      for (const k of keys) freed += (await sheets.del(k)) || 0;
+      freed += (await sheets.del(`${u.coll}/${u.num}/meta`)) || 0;
+    });
     // Pieces drawn from a deleted 50 cm sheet have its number after "~"; pieces from 2 m sheets are dropped by area.
     const nums = new Set(units.filter(u => u.coll.endsWith('50cm')).map(u => u.num)), has2m = units.some(u => u.coll.endsWith('2m'));
-    for (const { key, size } of await tiles.list('')) {
+    const doomed = (await tiles.list('', { sizes: false })).filter(({ key }) => {
       const fine = key.includes('~') ? key.split('~')[1].split('.') : [];
-      if (fine.some(n => nums.has(n)) || (has2m && !fine.length)) { await tiles.del(key); freed += size || 0; }
-    }
+      return fine.some(n => nums.has(n)) || (has2m && !fine.length);
+    });
+    await pool(doomed, 16, async ({ key }) => { freed += (await tiles.del(key)) || 0; });
     return freed;
   },
 
@@ -187,7 +191,7 @@ export default {
   /** Renders one Web Mercator tile from the stored 50 cm sheets (from zoom 16, where loaded) and the
    *  2 m sheets everywhere else. Returns { status: 'ok', png, partial? } or { status: 'missing' | 'unsearched' }.
    *  partial means stored 50 cm data was drawn but the 2 m data around it is not ready yet. */
-  async tile(surf, z, x, y) {
+  async tile(surf, z, x, y, { fineOnly = false } = {}) {
     if (z < this.minZoom) return { status: 'outside' };
     const rect = bboxToPT(tileBounds(z, x, y)), sheets = await getStoreFor('sheets');
     const list = [], cF = coll(surf, '50cm');
@@ -197,7 +201,10 @@ export default {
       for (const [num, r] of Object.entries(idx.sheets)) if (intersects(r, rect)) { const m = await sheets.getJSON(`${cF}/${num}/meta`); if (m) list.push({ c: cF, num, m }); }
     }
     let need = null;
-    if (!covered(list.map(s => sheetRect(s.m)), rect)) {
+    // fineOnly: 2 m terrain is switched off, so only loaded 50 cm sheets are drawn (the rest stays empty).
+    if (fineOnly && !list.length) return { status: 'missing' };
+    if (fineOnly && !covered(list.map(s => sheetRect(s.m)), rect)) var fineGap = true;
+    else if (!covered(list.map(s => sheetRect(s.m)), rect)) {
       const c2 = coll(surf, '2m'), idx = await readIndex(c2, rect);
       if (!covered(idx.searched, rect)) need = 'unsearched';
       else for (const [num, r] of Object.entries(idx.sheets)) {
@@ -209,7 +216,7 @@ export default {
     }
     const fine = list.filter(s => s.c === cF).map(s => s.num).sort();
     const tiles = await getStoreFor('tiles'), key = `${surf}/${z}/${x}/${y}${fine.length ? '~' + fine.join('.') : ''}`;
-    if (!need) { const hit = await tiles.getBytes(key); if (hit) return { status: 'ok', png: hit }; }
+    if (!need && !fineGap) { const hit = await tiles.getBytes(key); if (hit) return { status: 'ok', png: hit }; }
     // Pre-load every block the tile touches (plus a pixel around it, for smooth sheet joins).
     const blocks = new Map(), bk = (s, bx, by) => `${s.c}/${s.num}/${bx}_${by}`;
     for (const s of list) {
@@ -245,7 +252,7 @@ export default {
     }
     const png = terrariumPNG(out);
     // Only keep tiles built from complete data, so a failed block read never becomes a permanent hole.
-    if (!need && ![...blocks.values()].some(b => b === null)) await tiles.setBytes(key, png);
+    if (!need && !fineGap && ![...blocks.values()].some(b => b === null)) await tiles.setBytes(key, png);
     return need ? { status: 'ok', png, partial: need } : { status: 'ok', png };
   },
 
@@ -300,6 +307,12 @@ function covered(rects, r) {
     if (!rects.some(q => x >= q[0] && x <= q[2] && y >= q[1] && y <= q[3])) return false;
   }
   return true;
+}
+
+/** Runs fn over items, at most n at a time. */
+async function pool(items, n, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
 }
 
 function ptRectToLonLat(r) {

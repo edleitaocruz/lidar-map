@@ -29,7 +29,7 @@ const yToLat = y => (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) / D2R;
 const resAt = z => WORLD / (256 * 2 ** z);
 
 /* ---------- state ---------- */
-const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', dep: 60, base: 'none', op: 1, d3: false, swX: 0.5, lab2: true, lab3: false, grid2: true, grid3: false, pin2: true, pin3: true, light: 'custom' };
+const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', dep: 60, q2: (() => { try { return localStorage.getItem('lidar-2m') === '1'; } catch { return false; } })(), base: 'none', op: 1, d3: false, swX: 0.5, lab2: true, lab3: false, grid2: true, grid3: false, pin2: true, pin3: true, light: 'custom' };
 // Place names and area squares have their own on/off in 2D and in 3D (off by default in 3D, for a clean model).
 Object.defineProperties(S, {
   labels: { get: () => (S.d3 ? S.lab3 : S.lab2), set: v => { if (S.d3) S.lab3 = v; else S.lab2 = v; } },
@@ -58,7 +58,7 @@ const tkey = (src, surf, z, x, y) => `${src}/${surf}/${z}/${x}/${y}`;
 
 function want(src, surf, z, x, y, prio) {
   const k = tkey(src, surf, z, x, y), t = tiles.get(k);
-  const url = () => (src === 'g' ? CFG.global.url.replace('{z}', z).replace('{x}', x).replace('{y}', y) : `/api/tile/${src}/${surf}/${z}/${x}/${y}`);
+  const url = () => (src === 'g' ? CFG.global.url.replace('{z}', z).replace('{x}', x).replace('{y}', y) : `/api/tile/${src}/${surf}/${z}/${x}/${y}${S.q2 ? '' : '?f=1'}`);
   if (t) {
     t.t = performance.now();
     // A tile whose data changed on the server (an area finished loading) is fetched again; the old one stays on screen meanwhile.
@@ -200,7 +200,8 @@ function sampleMosaic(m, mx, my, bilinear) {
 // In 3D of a loaded area the detail is used however far out the map was zoomed.
 // A loaded area shows its detail from two zoom levels further out than elsewhere.
 const areaInView = () => { const r = res(), x0 = V.mx - W / 2 * r, x1 = V.mx + W / 2 * r, y0 = V.my - H / 2 * r, y1 = V.my + H / 2 * r; return storedBoxes().some(b => b[0] < x1 && b[2] > x0 && b[1] < y1 && b[3] > y0); };
-const detailUsable = () => !!(detail && detail.ready && (V.z >= detail.minZoom - 0.5 || (S.d3 && G3.region()?.polys) || (V.z >= detail.minZoom - 2.5 && areaInView())));
+// With 2 m terrain switched off, detailed data is only used where a 50 cm area is loaded.
+const detailUsable = () => !!(detail && detail.ready && ((S.d3 && G3.region()?.polys) || (V.z >= detail.minZoom - 2.5 && areaInView()) || (S.q2 && V.z >= detail.minZoom - 0.5)));
 /** Sharpest detailed zoom worth asking for: full detail inside loaded areas, 2 m level elsewhere. */
 const COARSE_MAX = 16;
 function detailMaxZoom(x0, y0, x1, y1) {
@@ -878,7 +879,7 @@ function q2Ui() {
   const [wk, hk] = screenKm(), est = Math.ceil(wk + 1) * Math.ceil(hk + 1);
   if (!src.ready) { btn.disabled = true; hint.textContent = src.message || 'The detailed data is not available right now.'; return; }
   if (preparing) { btn.disabled = true; btn.textContent = 'Listing the sheets…'; hint.textContent = ''; return; }
-  btn.textContent = 'Load 2 m terrain for this screen';
+  btn.textContent = 'Load 2 m terrain for this screen'; $('#q2on').checked = S.q2;
   if (est > MAX_2M) { btn.disabled = true; hint.textContent = `This screen covers about ${Math.round(wk * hk)} km² (${est} sheets). Zoom in until it's under ${MAX_2M} sheets.`; return; }
   btn.disabled = false;
   hint.textContent = viewTotal ? '' : q2 ? `Last request: ${q2.n} sheets, ${q2.stored} already stored${q2.queued ? `, ${q2.queued} downloaded` : ''}.` : `About ${est} sheets of 1 km for this screen, roughly ${Math.max(1, Math.round(est * 3 / 60))} min the first time. Stored after that.`;
@@ -903,7 +904,15 @@ async function prepare() {
   } catch (e) { fetchErr = e.message; ui(); }
   finally { preparing = false; ui(); }
 }
-$('#load2m').onclick = () => prepare();
+/** Turns 2 m terrain on or off; the map is redrawn from the right data either way. */
+function set2m(on) {
+  if (S.q2 === on) return;
+  S.q2 = on; try { localStorage.setItem('lidar-2m', on ? '1' : '0'); } catch {}
+  if (!on) { viewQ = []; viewTotal = viewDone = 0; }
+  tiles.clear(); ui(); S.d3 ? tileArrived() : draw();
+}
+$('#q2on').onchange = e => set2m(e.target.checked);
+$('#load2m').onclick = () => { set2m(true); prepare(); };
 
 function runFetches() {
   while (fetching < 1 && (viewQ.length || areaQ.length)) {
@@ -1406,7 +1415,7 @@ function ui() {
   const src = [];
   if (detailUsable()) src.push(`<p><b>${esc(detail.name)}</b></p><p class="muted">${esc(detail.resolution)} · bare earth and with trees · ${esc(detail.licence)}</p>`);
   if (detailUsable()) { const r = res(), x0 = V.mx - W / 2 * r, y1 = V.my + H / 2 * r; if (detailMaxZoom(x0, V.my - H / 2 * r, V.mx + W / 2 * r, y1) > COARSE_MAX) src.push(`<p class="muted">A loaded 50 cm area is in view.</p>`); }
-  else if (detail) src.push(`<p><b>${esc(detail.name)}</b> covers this area.</p><p class="${detail.ready ? 'muted' : 'warn'}">${detail.ready ? 'Zoom in closer to load it.' : esc(detail.message || '')}</p>`);
+  else if (detail) src.push(`<p><b>${esc(detail.name)}</b> covers this area.</p><p class="${detail.ready ? 'muted' : 'warn'}">${detail.ready ? (S.q2 ? 'Zoom in closer to see the 2 m terrain.' : '2 m terrain is off (Quick look, above). 50 cm shows inside the areas you load.') : esc(detail.message || '')}</p>`);
   src.push(`<p${detailUsable() ? ' class="muted"' : ''}>${detailUsable() ? 'Outside its coverage: ' : ''}<b>${esc(CFG.global.name)}</b>, ${esc(CFG.global.resolution)}.</p>`);
   if (fetchErr) src.push(`<p class="warn">${esc(fetchErr)}</p>`);
   if (noteMsg) src.push(`<p class="warn">${esc(noteMsg)}</p>`);
@@ -1525,6 +1534,8 @@ $('#areaList').onclick = async e => {
     const r = await fetch(`/api/areas?id=${encodeURIComponent(a.id)}${b.dataset.delx ? '&data=1' : ''}`, { method: 'DELETE' }).then(r => r.json()).catch(() => ({}));
     if (AR.id === a.id) { AR.id = null; if (b.dataset.delx) { AR.data = null; fetchArea(); } }
     if (r.deleted) { tiles.clear(); draw(); }
+    $('#areaList .confirm')?.remove();       // done: let the list redraw
+    if (!r.ok) alertNote('Could not remove the area. Is the app still running in Terminal?');
     return refreshAreas();
   }
   openArea(a);
