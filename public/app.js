@@ -201,7 +201,8 @@ function sampleMosaic(m, mx, my, bilinear) {
 // A loaded area shows its detail from two zoom levels further out than elsewhere.
 const areaInView = () => { const r = res(), x0 = V.mx - W / 2 * r, x1 = V.mx + W / 2 * r, y0 = V.my - H / 2 * r, y1 = V.my + H / 2 * r; return storedBoxes().some(b => b[0] < x1 && b[2] > x0 && b[1] < y1 && b[3] > y0); };
 // With 2 m terrain switched off, detailed data is only used where a 50 cm area is loaded.
-const detailUsable = () => !!(detail && detail.ready && ((S.d3 && G3.region()?.polys) || (V.z >= detail.minZoom - 2.5 && areaInView()) || (S.q2 && V.z >= detail.minZoom - 0.5)));
+// Sources served directly (no downloads, e.g. Madeira) are always used when zoomed in enough.
+const detailUsable = () => !!(detail && detail.ready && ((S.d3 && G3.region()?.polys) || (V.z >= detail.minZoom - 2.5 && areaInView()) || ((S.q2 || !detail.needsPrepare) && V.z >= detail.minZoom - 0.5)));
 /** Sharpest detailed zoom worth asking for: full detail inside loaded areas, 2 m level elsewhere. */
 const COARSE_MAX = 16;
 function detailMaxZoom(x0, y0, x1, y1) {
@@ -880,7 +881,7 @@ function screenKm() {
 function q2Ui() {
   const btn = $('#load2m'), hint = $('#q2Hint'); if (!btn) return;
   const src = detail;
-  $('#quickSec').hidden = !src;
+  $('#quickSec').hidden = !src || !src.needsPrepare;
   if (!src) return;
   const [wk, hk] = screenKm(), est = Math.ceil(wk + 1) * Math.ceil(hk + 1);
   if (!src.ready) { btn.disabled = true; hint.textContent = src.message || 'The detailed data is not available right now.'; return; }
@@ -1184,10 +1185,12 @@ function drawAreas(ctx) {
 }
 
 function areaUi() {
-  const src = detail || lastDetail, can = !!(src && src.ready && src.surfaces);
-  const off = !AR.pin && (!detail || !detail.ready);
+  const src = detail || lastDetail, can = !!(src && src.ready && src.surfaces && src.areas);
+  const off = !AR.pin && (!detail || !detail.ready || !detail.areas);
   $('#areaOff').hidden = !off;
-  $('#areaOff').textContent = !detail ? 'There is no detailed survey here that this app can download yet (Portugal for now). The map shows the coarse global terrain.' : detail.ready ? '' : (detail.message || 'The detailed data is not available right now.');
+  $('#areaOff').textContent = !detail ? 'There is no detailed survey here that this app can download yet (mainland Portugal and Madeira for now). The map shows the coarse global terrain.'
+    : !detail.ready ? (detail.message || 'The detailed data is not available right now.')
+    : !detail.areas ? `${detail.name} is shown directly, at ${detail.resolution}: nothing to pin or download here. 50 cm areas exist only where the DGT LiDAR covers (mainland Portugal).` : '';
   $('#areaNone').hidden = !!AR.pin || off;
   $('#pinBtn').setAttribute('aria-pressed', AR.pinning); $('#pinBtn').textContent = AR.pinning ? 'Tap the map… (cancel)' : 'Drop a pin';
   $('#pinTool').setAttribute('aria-pressed', AR.pinning); $('#pinTool').disabled = !can && !AR.pin;
@@ -1418,7 +1421,9 @@ function ui() {
   let why;
   if (both) why = S.d3 ? 'Swipe works on the 2D map. Press <b>T</b> to flip the 3D surface.' : 'Press <b>T</b> to flip between the two.';
   else if (detail && !detail.ready) why = esc(detail.message || 'The detailed data here is not available right now.');
-  else if (detail && V.z < detail.minZoom - 0.5) why = `Zoom in closer to load ${esc(detail.name)}. It starts at street level.`;
+  else if (detailUsable() && !detail.surfaces.includes('dsm')) why = `${esc(detail.name)} has bare earth only, so <b>With trees</b>, <b>Swipe</b> and <b>Canopy height</b> are off here.`;
+  else if (detail && detail.needsPrepare && !S.q2 && !areaInView()) why = 'Outside your 50 cm areas, with 2 m terrain off, only coarse global terrain (about 30 m) shows. It can’t separate trees from bare ground, so <b>With trees</b>, <b>Swipe</b> and <b>Canopy height</b> are off.';
+  else if (detail && V.z < detail.minZoom - 0.5) why = `Zoom in closer to load ${esc(detail.name)}.`;
   else why = 'Only coarse global terrain (about 30 m) here. It can’t separate trees from bare ground, so <b>With trees</b>, <b>Swipe</b> and <b>Canopy height</b> are off.';
   $('#surfHint').innerHTML = why;
   const r3 = S.d3 && G3.region();
@@ -1436,7 +1441,7 @@ function ui() {
   $('#opO').textContent = Math.round(S.op * 100) + '%'; $('#op').value = S.op;
   // Data panel
   const src = [];
-  if (detailUsable()) src.push(`<p><b>${esc(detail.name)}</b></p><p class="muted">${esc(detail.resolution)} · bare earth and with trees · ${esc(detail.licence)}</p>`);
+  if (detailUsable()) src.push(`<p><b>${esc(detail.name)}</b></p><p class="muted">${esc(detail.resolution)} · ${detail.surfaces.includes('dsm') ? 'bare earth and with trees' : 'bare earth only'} · ${esc(detail.licence)}</p>`);
   if (detailUsable()) { const r = res(), x0 = V.mx - W / 2 * r, y1 = V.my + H / 2 * r; if (detailMaxZoom(x0, V.my - H / 2 * r, V.mx + W / 2 * r, y1) > COARSE_MAX) src.push(`<p class="muted">A loaded 50 cm area is in view.</p>`); }
   else if (detail) src.push(`<p><b>${esc(detail.name)}</b> covers this area.</p><p class="${detail.ready ? 'muted' : 'warn'}">${detail.ready ? (S.q2 ? 'Zoom in closer to see the 2 m terrain.' : '2 m terrain is off (Quick look, above). 50 cm shows inside the areas you load.') : esc(detail.message || '')}</p>`);
   src.push(`<p${detailUsable() ? ' class="muted"' : ''}>${detailUsable() ? 'Outside its coverage: ' : ''}<b>${esc(CFG.global.name)}</b>, ${esc(CFG.global.resolution)}.</p>`);

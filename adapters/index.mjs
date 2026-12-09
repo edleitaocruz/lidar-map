@@ -13,6 +13,7 @@
 //
 // To add a country, write adapters/<id>.mjs and add it to this list. Nothing else changes.
 import ptDgt from './pt-dgt.mjs';
+import ptMadeira from './pt-madeira.mjs';
 
-export const adapters = [ptDgt];
+export const adapters = [ptDgt, ptMadeira];
 export const byId = id => adapters.find(a => a.id === id);

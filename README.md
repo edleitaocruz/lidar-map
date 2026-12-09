@@ -23,6 +23,11 @@ Hillshade has five times of day (dawn, morning, midday, afternoon, dusk) with th
 height and colours, or a custom light. The gear button on the map holds place names, the pin, the area squares and relief opacity (each set
 separately in 2D and 3D; names and squares start off in 3D). Names are drawn flat at a fixed size, also in 3D.
 A north arrow turns with the 3D view; click it to face north.
+**Madeira and Porto Santo** use the regional terrain models of DROTe (Região Autónoma da Madeira), 5–10 m,
+asked for tile by tile from its GeoServer (WCS) and kept; nothing to pin or download. The layers are found on the
+server's own list at start (`MADEIRA_GEOSERVER` to change the address). Check with `node local.mjs --test-madeira`.
+The Azores have no open detailed elevation yet; their 2024 LiDAR survey can be added the same way once published.
+
 Place names come through the app's own server (`/api/labels`), which keeps them and falls back to another
 OpenStreetMap Overpass server when one is busy (`OVERPASS_URLS` to change the list).
 

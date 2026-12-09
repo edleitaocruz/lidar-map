@@ -9,7 +9,7 @@ export default async req => {
   for (const a of adapters) {
     if (!a.covers(bbox)) continue;
     let st; try { st = await a.status(); } catch (e) { st = { ready: false, message: e.message }; }
-    out.push({ id: a.id, name: a.name, attribution: a.attribution, licence: a.licence, resolution: a.resolution, surfaces: a.surfaces, minZoom: a.minZoom, maxZoom: a.maxZoom, needsPrepare: !!a.needsPrepare, ...st });
+    out.push({ id: a.id, name: a.name, attribution: a.attribution, licence: a.licence, resolution: a.resolution, surfaces: a.surfaces, minZoom: a.minZoom, maxZoom: a.maxZoom, needsPrepare: !!a.needsPrepare, areas: !!a.area, ...st });
   }
   return json({ sources: out });
 };

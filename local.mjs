@@ -53,6 +53,12 @@ async function loadLogin() {
 
 await loadLogin();
 const argAfter = flag => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv.slice(i + 1) : null; };
+if (process.argv.includes('--test-madeira')) {
+  process.env.LOCAL_STORE = path.join(root, 'data');
+  const m = (await import('./adapters/pt-madeira.mjs')).default;
+  try { await m.diagnose(); } catch (e) { console.log('Madeira test failed:', e.message); }
+  process.exit(0);
+}
 if (argAfter('--diagnose-download')) {
   process.env.LOCAL_STORE = path.join(root, 'data');
   const dgt = await import('./lib/dgt.mjs');

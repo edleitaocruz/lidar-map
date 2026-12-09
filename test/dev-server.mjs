@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.env.LOCAL_STORE ||= '/tmp/lidar-store';
+process.env.MADEIRA_GEOSERVER ||= 'http://localhost:8888/fake/madeira';
 process.env.OVERPASS_URLS ||= 'http://localhost:8888/fake/overpass-busy,http://localhost:8888/fake/overpass';   // first one busy: tests the fallback
 process.env.DGT_BASE ||= 'http://localhost:9100';
 process.env.DGT_AUTH_BASE ||= 'http://127.0.0.1:9100';
@@ -46,6 +47,23 @@ function fakeGround(lo, la) {
   }
   return v;
 }
+// Fake Madeira GeoServer (WCS 1.0.0): a volcano island and Porto Santo, GeoTIFF float32 answers.
+function madeiraGround(lo, la) {
+  const d1 = Math.hypot((lo + 16.97) * 93, (la - 32.75) * 111) / 22, d2 = Math.hypot((lo + 16.34) * 93, (la - 33.06) * 111) / 6;
+  if (d1 < 1) return 1850 * (1 - d1) ** 1.4 + 25 * Math.sin(lo * 900) * Math.sin(la * 700) * (1 - d1);
+  if (d2 < 1) return 500 * (1 - d2) ** 1.2;
+  return NaN;
+}
+function geoTiff(w, h, z, x0, y0, rx, ry) {
+  const tags = [[256, 3, 1, w], [257, 3, 1, h], [258, 3, 1, 32], [259, 3, 1, 1], [262, 3, 1, 1], [273, 4, 1, 0], [277, 3, 1, 1], [278, 3, 1, h], [279, 4, 1, w * h * 4], [339, 3, 1, 3], [33550, 12, 3, null], [33922, 12, 6, null]];
+  const ifd = 8, ifdLen = 2 + tags.length * 12 + 4, extra = ifd + ifdLen, scaleOff = extra, tieOff = extra + 24, data = tieOff + 48;
+  const buf = Buffer.alloc(data + w * h * 4); buf.write('II', 0); buf.writeUInt16LE(42, 2); buf.writeUInt32LE(ifd, 4); buf.writeUInt16LE(tags.length, ifd);
+  tags.forEach(([t, ty, n, v], i) => { const e = ifd + 2 + i * 12; buf.writeUInt16LE(t, e); buf.writeUInt16LE(ty, e + 2); buf.writeUInt32LE(n, e + 4);
+    const val = t === 273 ? data : t === 33550 ? scaleOff : t === 33922 ? tieOff : v; if (ty === 3 && n === 1) buf.writeUInt16LE(val, e + 8); else buf.writeUInt32LE(val, e + 8); });
+  [rx, ry, 0].forEach((v, i) => buf.writeDoubleLE(v, scaleOff + i * 8)); [0, 0, 0, x0, y0, 0].forEach((v, i) => buf.writeDoubleLE(v, tieOff + i * 8));
+  for (let i = 0; i < w * h; i++) buf.writeFloatLE(z[i] === z[i] ? z[i] : -3.4e38, data + i * 4);
+  return buf;
+}
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost:8888');
   const cors = { 'Access-Control-Allow-Origin': '*' };
@@ -67,6 +85,18 @@ http.createServer(async (req, res) => {
     // A fake label: a dark bar with a white halo in each tile's centre.
     res.writeHead(200, { 'Content-Type': 'image/png', ...cors });
     return res.end(rgbPNG(512, 512, (c, r) => (Math.abs(c - 256) < 70 && Math.abs(r - 256) < 12) ? (Math.abs(c - 256) < 66 && Math.abs(r - 256) < 8 ? [40, 40, 40, 255] : [255, 255, 255, 230]) : [0, 0, 0, 0], true));
+  }
+  if (url.pathname === '/fake/madeira/ows') {
+    const cov = (name, label, b) => `<wcs:CoverageOfferingBrief><wcs:name>${name}</wcs:name><wcs:label>${label}</wcs:label><wcs:lonLatEnvelope srsName="urn:ogc:def:crs:OGC:1.3:CRS84"><gml:pos>${b[0]} ${b[1]}</gml:pos><gml:pos>${b[2]} ${b[3]}</gml:pos></wcs:lonLatEnvelope></wcs:CoverageOfferingBrief>`;
+    res.writeHead(200, { 'Content-Type': 'application/xml' });
+    return res.end(`<?xml version="1.0"?><wcs:WCS_Capabilities xmlns:wcs="http://www.opengis.net/wcs" xmlns:gml="http://www.opengis.net/gml"><wcs:ContentMetadata>${cov('EL_modelodigitalterreno_madeira10m:mdt_madeira_10m', 'Modelo Digital do Terreno da Ilha da Madeira 10m', [-17.3, 32.6, -16.6, 32.9])}${cov('EL_mdt_portosanto5m:mdt_portosanto_5m', 'MDT Porto Santo 5m', [-16.45, 32.98, -16.25, 33.12])}${cov('OT_declives:declives_madeira', 'Declives da Ilha da Madeira 10m', [-17.3, 32.6, -16.6, 32.9])}</wcs:ContentMetadata></wcs:WCS_Capabilities>`);
+  }
+  if (url.pathname === '/fake/madeira/wcs') {
+    const q = url.searchParams, b = (q.get('bbox') || '').split(',').map(Number), w = +q.get('width'), h = +q.get('height');
+    if (q.get('coverage').includes('portosanto') && q.get('interpolation')) { res.writeHead(400, { 'Content-Type': 'application/xml' }); return res.end('<ServiceExceptionReport><ServiceException>Interpolation method not supported</ServiceException></ServiceExceptionReport>'); }
+    const R = 6378137, z = new Float32Array(w * h), rx = (b[2] - b[0]) / w, ry = (b[3] - b[1]) / h;
+    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) { const X = b[0] + (c + 0.5) * rx, Y = b[3] - (r + 0.5) * ry; z[r * w + c] = madeiraGround(X / R * 180 / Math.PI, (2 * Math.atan(Math.exp(Y / R)) - Math.PI / 2) * 180 / Math.PI); }
+    res.writeHead(200, { 'Content-Type': 'image/tiff' }); return res.end(geoTiff(w, h, z, b[0], b[3], rx, ry));
   }
   if (url.pathname === '/fake/overpass-busy') { res.writeHead(429, cors); return res.end('busy'); }
   if (url.pathname === '/fake/overpass') {
