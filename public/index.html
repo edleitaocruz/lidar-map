@@ -12,6 +12,7 @@
 <body>
 <div class="app">
 <aside class="tray" id="tray">
+  <header class="head">
   <p class="kicker">LIDAR map</p>
   <h1 id="title">Conímbriga</h1>
   <form class="search" id="search" role="search">
@@ -19,6 +20,7 @@
     <button type="submit" aria-label="Search">Go</button>
   </form>
   <ul class="results" id="results" hidden></ul>
+  </header>
 
   <div class="sec" id="areaSec">
     <h2>Detailed area <small>50 cm</small></h2>
@@ -41,6 +43,7 @@
       </div>
       <div class="dl" id="areaDl" hidden><span id="areaDlText"></span><i><b id="areaDlBar"></b></i></div>
     </div>
+    <label class="tog" id="pinTog"><input type="checkbox" id="pinShow" checked> Show the pin<small>the area's pin, in 2D and in 3D (each set separately). Press <b>P</b> to switch.</small></label>
     <label class="tog" id="gridTog"><input type="checkbox" id="grid" checked> Show the squares<small>outlines of pinned and saved areas. Set separately in 2D and 3D (off in 3D at first). Press <b>G</b> to switch.</small></label>
     <h3 id="savedH" hidden>Saved areas</h3>
     <ul class="areas" id="areaList"></ul>
@@ -120,6 +123,7 @@
   <canvas id="relief" aria-label="Relief map"></canvas>
   <canvas id="over" aria-hidden="true"></canvas>
   <canvas id="gl" aria-label="3D terrain view" hidden></canvas>
+  <canvas id="gl2" aria-hidden="true" hidden></canvas>
   <div class="ov badge" id="badge"></div>
   <div class="ov tools">
     <button id="zin" aria-label="Zoom in">+</button>

@@ -29,11 +29,12 @@ const yToLat = y => (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) / D2R;
 const resAt = z => WORLD / (256 * 2 ** z);
 
 /* ---------- state ---------- */
-const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', base: 'none', op: 1, d3: false, swX: 0.5, lab2: true, lab3: false, grid2: true, grid3: false, light: 'custom' };
+const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', base: 'none', op: 1, d3: false, swX: 0.5, lab2: true, lab3: false, grid2: true, grid3: false, pin2: true, pin3: true, light: 'custom' };
 // Place names and area squares have their own on/off in 2D and in 3D (off by default in 3D, for a clean model).
 Object.defineProperties(S, {
   labels: { get: () => (S.d3 ? S.lab3 : S.lab2), set: v => { if (S.d3) S.lab3 = v; else S.lab2 = v; } },
   grid: { get: () => (S.d3 ? S.grid3 : S.grid2), set: v => { if (S.d3) S.grid3 = v; else S.grid2 = v; } },
+  pin: { get: () => (S.d3 ? S.pin3 : S.pin2), set: v => { if (S.d3) S.pin3 = v; else S.pin2 = v; } },
 });
 const V = { mx: 0, my: 0, z: 17 };
 let W = 0, H = 0, DPR = 1, interacting = false;
@@ -198,7 +199,9 @@ function sampleMosaic(m, mx, my, bilinear) {
 }
 
 // In 3D of a loaded area the detail is used however far out the map was zoomed.
-const detailUsable = () => !!(detail && detail.ready && (V.z >= detail.minZoom - 0.5 || (S.d3 && G3.region()?.polys)));
+// A loaded area shows its detail from two zoom levels further out than elsewhere.
+const areaInView = () => { const r = res(), x0 = V.mx - W / 2 * r, x1 = V.mx + W / 2 * r, y0 = V.my - H / 2 * r, y1 = V.my + H / 2 * r; return storedBoxes().some(b => b[0] < x1 && b[2] > x0 && b[1] < y1 && b[3] > y0); };
+const detailUsable = () => !!(detail && detail.ready && (V.z >= detail.minZoom - 0.5 || (S.d3 && G3.region()?.polys) || (V.z >= detail.minZoom - 2.5 && areaInView())));
 /** Sharpest detailed zoom worth asking for: full detail inside loaded areas, 2 m level elsewhere. */
 const COARSE_MAX = 16;
 function detailMaxZoom(x0, y0, x1, y1) {
@@ -631,6 +634,27 @@ const G3 = (() => {
       }
     } finally { busy(false); }
   }
+  let meshInfo = null;
+  const c2 = $('#gl2'), x2 = c2.getContext('2d');
+  /** The pin in 3D: a thin stem from the ground up to the pin symbol, drawn over the model. */
+  function drawPin3D(MVP) {
+    c2.width = c.width; c2.height = c.height; x2.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const p = reg.pin; if (!S.pin3 || !p || !meshInfo) return;
+    const mx = lonToX(p.lon), my = latToY(p.lat), { z, nx, ny, sx, sy, zmin, ex } = meshInfo;
+    const fx = (mx - reg.wx0) / reg.ww, fy = (reg.wy0 - my) / reg.wh;
+    if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return;
+    const h = z[Math.round(fy * (ny - 1)) * nx + Math.round(fx * (nx - 1))], gy = ((h === h ? h : zmin) - zmin) * ex;
+    const proj = (x, y, zz) => {
+      const v = [x, y, zz, 1], o = [0, 0, 0, 0];
+      for (let r = 0; r < 4; r++) o[r] = MVP[r] * v[0] + MVP[4 + r] * v[1] + MVP[8 + r] * v[2] + MVP[12 + r] * v[3];
+      return o[3] > 0 ? [(o[0] / o[3] + 1) / 2 * c.width / DPR, (1 - o[1] / o[3]) / 2 * c.height / DPR] : null;
+    };
+    const X = fx * sx - sx / 2, Z = fy * sy - sy / 2, a = proj(X, gy, Z), b = proj(X, gy + reg.size * 0.035, Z);
+    if (!a || !b) return;
+    x2.strokeStyle = '#4fb6c2'; x2.lineWidth = 2; x2.beginPath(); x2.moveTo(a[0], a[1]); x2.lineTo(b[0], b[1]); x2.stroke();
+    x2.fillStyle = '#4fb6c2'; x2.beginPath(); x2.arc(a[0], a[1], 3, 0, 7); x2.fill();
+    drawPinHead(x2, b[0], b[1]);
+  }
   function meshSurface() { const p = plan(); return p.mode === 'chm' ? 'dsm' : p.main === 'g' ? 'dtm' : p.main; }
   function buildMesh() {
     const { wx0, wy0, ww, wh } = reg, lat = yToLat(wy0 - wh / 2), gs = Math.cos(lat * D2R);
@@ -661,6 +685,7 @@ const G3 = (() => {
     bufs = [vb(pos, U.p, 3), vb(uv, U.t, 2), ib];
     gl.bindVertexArray(null);
     nIdx = idx.length; reg.size = Math.max(sx, sy); reg.mid = ((lo + hi) / 2 - zmin) * S.ex;
+    meshInfo = { z, nx, ny, sx, sy, zmin, ex: S.ex };
   }
   function buildTex() {
     const { wx0, wy0, ww, wh } = reg;
@@ -702,7 +727,7 @@ const G3 = (() => {
     const a = area3d();
     if (a) {
       const b = boxOf(a.polys.flat()), m = Math.max(b[2] - b[0], b[3] - b[1]) * 0.01;
-      reg = { wx0: b[0] - m, wy0: b[3] + m, ww: b[2] - b[0] + 2 * m, wh: b[3] - b[1] + 2 * m, polys: a.polys, name: a.name };
+      reg = { wx0: b[0] - m, wy0: b[3] + m, ww: b[2] - b[0] + 2 * m, wh: b[3] - b[1] + 2 * m, polys: a.polys, name: a.name, pin: a.pin };
     } else { const r = res(); reg = { wx0: V.mx - W / 2 * r, wy0: V.my + H / 2 * r, ww: W * r, wh: H * r }; }
     resize(); await waitTiles(); await rebuild(false); schedulePrepare(true); return true;
   }
@@ -722,6 +747,7 @@ const G3 = (() => {
     gl.useProgram(prog); gl.uniformMatrix4fv(U.M, false, mul(P, view));
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(U.T, 0);
     gl.bindVertexArray(vao); gl.drawElements(gl.TRIANGLES, nIdx, gl.UNSIGNED_INT, 0); gl.bindVertexArray(null);
+    drawPin3D(mul(P, view));
   }
   const pts = new Map(); let mode = '', pinch = null;
   const clampD = v => clamp(v, reg.size * 0.01, reg.size * 6);
@@ -880,7 +906,10 @@ function fetchArea() {
   AR.checking = true; AR.err = null; ui();
   areaT = setTimeout(async () => {
     const seq = ++AR.seq, src = (detail || lastDetail)?.id;
-    if (!AR.pin || !src) return;
+    if (!AR.pin) { AR.checking = false; return ui(); }
+    // Just opened: the detailed source for the place is not known yet, so ask again shortly.
+    if (!src) { if ((AR.waits = (AR.waits || 0) + 1) < 40) setTimeout(fetchArea, 500); else { AR.checking = false; AR.err = 'No detailed data source answered for this place.'; ui(); } return; }
+    AR.waits = 0;
     try {
       const r = await fetch(`/api/area?src=${src}&lon=${AR.pin.lon.toFixed(6)}&lat=${AR.pin.lat.toFixed(6)}&rings=${AR.rings}`), j = await r.json();
       if (seq !== AR.seq) return;
@@ -998,13 +1027,20 @@ function inPolys(polys, x, y) {
 function area3d() {
   if (AR.pin && AR.data) {
     const polys = AR.data.cells.filter(c => c.units.length).map(c => ringToMerc(c.ring));
-    if (polys.length) return { polys, name: AR.name || $('#title').textContent };
+    if (polys.length) return { polys, name: AR.name || $('#title').textContent, pin: AR.pin };
   }
   for (const a of areas) {
     const polys = a.cells.filter(c => c.n).map(c => ringToMerc(c.ring));
-    if (polys.length && inPolys(polys, V.mx, V.my)) return { polys, name: a.name };
+    if (polys.length && inPolys(polys, V.mx, V.my)) return { polys, name: a.name, pin: { lon: a.lon, lat: a.lat } };
   }
   return null;
+}
+
+/** The pin symbol with its point at x, y. */
+function drawPinHead(ctx, x, y) {
+  ctx.save(); ctx.fillStyle = '#4fb6c2'; ctx.strokeStyle = '#0c1a1c'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.bezierCurveTo(x - 4, y - 9, x - 10, y - 12, x - 10, y - 20); ctx.arc(x, y - 20, 10, Math.PI, 0); ctx.bezierCurveTo(x + 10, y - 12, x + 4, y - 9, x, y); ctx.closePath();
+  ctx.fill(); ctx.stroke(); ctx.fillStyle = '#0c1a1c'; ctx.beginPath(); ctx.arc(x, y - 20, 3.5, 0, 7); ctx.fill(); ctx.restore();
 }
 
 /** Draws saved areas and the current pin's squares on the 2D overlay. */
@@ -1036,12 +1072,7 @@ function drawAreas(ctx) {
     }
     ctx.setLineDash([]);
   }
-  if (AR.pin) {
-    const [x, y] = toScr(lonToX(AR.pin.lon), latToY(AR.pin.lat));
-    ctx.fillStyle = '#4fb6c2'; ctx.strokeStyle = '#0c1a1c'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.bezierCurveTo(x - 4, y - 9, x - 10, y - 12, x - 10, y - 20); ctx.arc(x, y - 20, 10, Math.PI, 0); ctx.bezierCurveTo(x + 10, y - 12, x + 4, y - 9, x, y); ctx.closePath();
-    ctx.fill(); ctx.stroke(); ctx.fillStyle = '#0c1a1c'; ctx.beginPath(); ctx.arc(x, y - 20, 3.5, 0, 7); ctx.fill();
-  }
+  if (AR.pin && S.pin) { const [x, y] = toScr(lonToX(AR.pin.lon), latToY(AR.pin.lat)); drawPinHead(ctx, x, y); }
   ctx.restore();
 }
 
@@ -1087,6 +1118,7 @@ function areaUi() {
     if (p && p.done < p.total) { $('#areaDlText').textContent = `Downloading ${p.done + 1} of ${p.total} sheets${p.failed ? ` · ${p.failed} failed` : ''}. About ${Math.round(5 + (AR.data?.mbPerSheet || 10) / 2)} s each. You can keep looking around.`; $('#areaDlBar').style.width = (p.done / p.total * 100) + '%'; }
   }
   // Saved areas
+  $('#pinTog').hidden = !AR.pin && !(S.d3 && G3.region()?.pin); $('#pinShow').checked = S.pin;
   $('#savedH').hidden = !areas.length; $('#landHint').hidden = !areas.length; $('#gridTog').hidden = !areas.length && !AR.pin; $('#grid').checked = S.grid;
   if (!$('#areaList .ren')) $('#areaList').innerHTML = areas.map(a => {
     const p = areaProg.get(a.id), squares = a.cells.filter(c => c.n).length;
@@ -1307,7 +1339,7 @@ function ui() {
   const attr = [CFG.bases[S.base]?.attr, S.labels && S.base !== 'map' ? CFG.labels.attr : null, detailUsable() ? detail.attribution : null, CFG.global.attribution].filter(Boolean);
   $('#labels').checked = S.labels;
   $('#attrib').textContent = attr.join(' · ');
-  $('#gl').hidden = !S.d3; for (const c of [cvBase, cvRelief, cvOver]) c.hidden = S.d3; $('#read').hidden = S.d3; $('#scale').hidden = S.d3;
+  $('#gl').hidden = !S.d3; $('#gl2').hidden = !S.d3; for (const c of [cvBase, cvRelief, cvOver]) c.hidden = S.d3; $('#read').hidden = S.d3; $('#scale').hidden = S.d3;
 }
 
 const after = () => { ui(); if (S.d3) G3.rebuild(true); else draw(); };
@@ -1319,6 +1351,7 @@ document.querySelectorAll('[data-base]').forEach(b => b.onclick = () => { const 
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => { S.mode = b.dataset.m; after(); });
 $('#labels').onchange = e => { S.labels = e.target.checked; after(); };
 $('#grid').onchange = e => { S.grid = e.target.checked; after(); };
+$('#pinShow').onchange = e => { S.pin = e.target.checked; ui(); S.d3 ? G3.render() : draw(); };
 document.querySelectorAll('#lights button').forEach(b => b.onclick = () => {
   const l = LIGHTS[b.dataset.l]; S.light = b.dataset.l; S.az = l.az; S.alt = l.alt;
   $('#az').value = S.az; $('#alt').value = S.alt; after();
@@ -1356,6 +1389,7 @@ for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op', 'hr']) {
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
   if (e.key === 'Escape' && AR.pinning) { setPinning(false); return; }
+  if (e.key === 'p' || e.key === 'P') { S.pin = !S.pin; ui(); S.d3 ? G3.render() : draw(); return; }
   if (e.key === 'g' || e.key === 'G') { S.grid = !S.grid; $('#grid').checked = S.grid; after(); return; }
   if (e.key === 't' || e.key === 'T') { const a = surfacesHere(); if (a.includes('dsm') && a.includes('dtm')) setSurf(S.surf === 'dsm' ? 'dtm' : 'dsm'); }
   else if (e.key === '+' || e.key === '=') S.d3 ? G3.zoom(1 / 1.4) : setZoom(V.z + 1);
