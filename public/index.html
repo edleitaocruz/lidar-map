@@ -15,7 +15,7 @@
   <p class="kicker">LIDAR map</p>
   <h1 id="title">Conímbriga</h1>
   <form class="search" id="search" role="search">
-    <input id="q" type="search" placeholder="Village, peak, place…" autocomplete="off" aria-label="Search a place">
+    <input id="q" type="search" placeholder="Place or coordinates…" autocomplete="off" aria-label="Search a place">
     <button type="submit" aria-label="Search">Go</button>
   </form>
   <ul class="results" id="results" hidden></ul>
@@ -41,9 +41,10 @@
       </div>
       <div class="dl" id="areaDl" hidden><span id="areaDlText"></span><i><b id="areaDlBar"></b></i></div>
     </div>
-    <label class="tog" id="gridTog"><input type="checkbox" id="grid" checked> Show the squares<small>outlines of pinned and saved areas, in 2D and 3D. Press <b>G</b> to switch.</small></label>
+    <label class="tog" id="gridTog"><input type="checkbox" id="grid" checked> Show the squares<small>outlines of pinned and saved areas. Set separately in 2D and 3D (off in 3D at first). Press <b>G</b> to switch.</small></label>
     <h3 id="savedH" hidden>Saved areas</h3>
     <ul class="areas" id="areaList"></ul>
+    <p class="hint" id="landHint" hidden>★ marks the area the app opens on (and HOME goes to). Click a star to choose it.</p>
     <p class="hint" id="budgetHint"></p>
   </div>
 
@@ -69,7 +70,7 @@
       <button data-base="map" aria-pressed="false">Map<small>streets</small></button>
       <button data-base="sat" aria-pressed="false">Satellite<small>imagery</small></button>
     </div>
-    <label class="tog"><input type="checkbox" id="labels" checked> Place names on the relief<small>villages, hamlets, peaks, archaeological sites</small></label>
+    <label class="tog"><input type="checkbox" id="labels" checked> Place names on the relief<small>villages, hamlets, peaks, archaeological sites. Set separately in 2D and 3D (off in 3D at first).</small></label>
     <div class="rng"><span>Relief opacity</span><output id="opO"></output><input id="op" type="range" min="0" max="1" step="0.05" value="1"></div>
   </div>
 
@@ -87,6 +88,14 @@
       <button data-m="rrim" aria-pressed="false">Red relief</button>
     </div>
     <p class="hint" id="modeHint"></p>
+    <div class="seg five" role="group" aria-label="Time of day" data-for="hs elev lrm" id="lights">
+      <button data-l="dawn" aria-pressed="false">Dawn</button>
+      <button data-l="morning" aria-pressed="false">Morning</button>
+      <button data-l="midday" aria-pressed="false">Midday</button>
+      <button data-l="afternoon" aria-pressed="false">After&shy;noon</button>
+      <button data-l="dusk" aria-pressed="false">Dusk</button>
+    </div>
+    <p class="hint" id="lightHint" data-for="hs elev lrm"></p>
     <div class="rng" data-for="hs elev lrm"><span>Light direction</span><output id="azO"></output><input id="az" type="range" min="0" max="359" value="315"></div>
     <div class="rng" data-for="hs elev lrm"><span>Sun height</span><output id="altO"></output><input id="alt" type="range" min="5" max="75" value="30"></div>
     <div class="seg two small" role="group" aria-label="Openness" data-for="open">

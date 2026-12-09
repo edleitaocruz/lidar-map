@@ -1,5 +1,6 @@
 // LIDAR map — front end. No libraries: a small Web Mercator tile engine, client-side relief
 // shading from raw elevation tiles, and a plain WebGL2 3D view.
+import { parseCoords, fmtCoords, couldSwap } from './coords.js';
 const $ = s => document.querySelector(s);
 const qs = new URLSearchParams(location.search);
 const D2R = Math.PI / 180, R = 6378137, WORLD = 2 * Math.PI * R, HALF = Math.PI * R;
@@ -28,7 +29,12 @@ const yToLat = y => (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) / D2R;
 const resAt = z => WORLD / (256 * 2 ** z);
 
 /* ---------- state ---------- */
-const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', base: 'none', op: 1, d3: false, swX: 0.5, labels: true, grid: true };
+const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', base: 'none', op: 1, d3: false, swX: 0.5, lab2: true, lab3: false, grid2: true, grid3: false, light: 'custom' };
+// Place names and area squares have their own on/off in 2D and in 3D (off by default in 3D, for a clean model).
+Object.defineProperties(S, {
+  labels: { get: () => (S.d3 ? S.lab3 : S.lab2), set: v => { if (S.d3) S.lab3 = v; else S.lab2 = v; } },
+  grid: { get: () => (S.d3 ? S.grid3 : S.grid2), set: v => { if (S.d3) S.grid3 = v; else S.grid2 = v; } },
+});
 const V = { mx: 0, my: 0, z: 17 };
 let W = 0, H = 0, DPR = 1, interacting = false;
 let detail = null;            // the detailed source covering this view, from /api/sources
@@ -284,6 +290,14 @@ function horizonField(z, w, h, res, rpx, want) {
 }
 const HORIZON = { svf: 1, open: 1, rrim: 1 };
 
+/* Times of day: sun direction and height for Portugal, light and shadow colours, and sky light in the shadows. */
+const LIGHTS = {
+  dawn: { az: 95, alt: 7, lit: [255, 192, 142], shade: [42, 36, 66], amb: 0.24 },
+  morning: { az: 125, alt: 30, lit: [255, 238, 210], shade: [34, 40, 54], amb: 0.12 },
+  midday: { az: 180, alt: 62, lit: [250, 248, 240], shade: [46, 46, 44], amb: 0.1 },
+  afternoon: { az: 235, alt: 32, lit: [255, 226, 182], shade: [42, 34, 36], amb: 0.12 },
+  dusk: { az: 265, alt: 7, lit: [255, 150, 98], shade: [36, 24, 56], amb: 0.24 },
+};
 const lightVec = (az, alt) => { const A = az * D2R, E = alt * D2R; return [Math.sin(A) * Math.cos(E), Math.cos(A) * Math.cos(E), Math.sin(E)]; };
 const lerp = (a, b, t) => a + (b - a) * t;
 const RAMP = [[0, [44, 82, 70]], [0.3, [120, 140, 88]], [0.55, [205, 190, 130]], [0.8, [184, 128, 80]], [1, [240, 232, 220]]];
@@ -297,7 +311,7 @@ function range(z) {
 
 /** Shade columns [from,to) of grid z (w×h, res metres per pixel on the ground) into RGBA d. */
 function shadeGrid(d, w, h, from, to, z, mode, res, other, field, lohi) {
-  const ex = S.ex, L = lightVec(S.az, S.alt);
+  const ex = S.ex, L = lightVec(S.az, S.alt), LT = LIGHTS[S.light] || null, LTn = Math.max(Math.sin(S.alt * D2R), 0.3);
   const M1 = lightVec(225, 35), M2 = lightVec(270, 35), M3 = lightVec(315, 35), M4 = lightVec(360, 35);
   const [lo, hi] = lohi || [0, 1], span = (hi - lo) || 1, slopeMax = 70 / ex, rg = S.rg, k = ex / (2 * res);
   for (let r = 0; r < h; r++) {
@@ -311,7 +325,12 @@ function shadeGrid(d, w, h, from, to, z, mode, res, other, field, lohi) {
       const gx = -(zr - zl) * k * 2 / Math.max(1, cr - cl), gy = -(zu - zd) * k * fy;
       const nn = 1 / Math.sqrt(gx * gx + gy * gy + 1);
       let R, G, B, s;
-      if (mode === 'hs') { s = clamp((gx * L[0] + gy * L[1] + L[2]) * nn, 0, 1); R = lerp(22, 240, s); G = lerp(26, 233, s); B = lerp(24, 218, s); }
+      if (mode === 'hs' && LT) {
+        // Time-of-day light: brightness relative to flat ground in that sun, tinted from shadow to sunlit colour.
+        const d = clamp((gx * L[0] + gy * L[1] + L[2]) * nn, 0, 1), t = LT.amb + (1 - LT.amb) * Math.min(1, d / LTn * 0.78);
+        R = lerp(LT.shade[0], LT.lit[0], t); G = lerp(LT.shade[1], LT.lit[1], t); B = lerp(LT.shade[2], LT.lit[2], t);
+      }
+      else if (mode === 'hs') { s = clamp((gx * L[0] + gy * L[1] + L[2]) * nn, 0, 1); R = lerp(22, 240, s); G = lerp(26, 233, s); B = lerp(24, 218, s); }
       else if (mode === 'multi') {
         s = (Math.max(0, gx * M1[0] + gy * M1[1] + M1[2]) + Math.max(0, gx * M2[0] + gy * M2[1] + M2[2]) + Math.max(0, gx * M3[0] + gy * M3[1] + M3[2]) + Math.max(0, gx * M4[0] + gy * M4[1] + M4[2])) * nn * 0.3125;
         s = Math.min(1, s); R = lerp(22, 240, s); G = lerp(26, 233, s); B = lerp(24, 218, s);
@@ -825,6 +844,7 @@ function retryPending(newData = false) {
 /* ---------- detailed areas: pin, rings of 1 km squares, load, saved list ---------- */
 const AR = { pinning: false, pin: null, rings: 0, data: null, checking: false, err: null, id: null, name: '', seq: 0 };
 let areas = [];                                   // saved areas, from /api/areas
+let landing = null;                               // id of the saved area the app opens on
 const areaProg = new Map();                       // area id -> { name, done, total, failed }
 const ringToMerc = ring => ring.map(([lo, la]) => [lonToX(lo), latToY(la)]);
 const boxOf = pts => [Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))];
@@ -923,7 +943,7 @@ function areaSheetDone(u, ok) {
 }
 
 async function refreshAreas() {
-  try { const r = await fetch('/api/areas'); if (r.ok) areas = (await r.json()).areas; } catch {}
+  try { const r = await fetch('/api/areas'); if (r.ok) { const j = await r.json(); areas = j.areas; landing = j.landing || null; } } catch {}
   invalidateBoxes(); ui(); draw();
 }
 
@@ -1043,11 +1063,12 @@ function areaUi() {
     if (p && p.done < p.total) { $('#areaDlText').textContent = `Downloading ${p.done + 1} of ${p.total} sheets${p.failed ? ` · ${p.failed} failed` : ''}. About ${Math.round(5 + (AR.data?.mbPerSheet || 10) / 2)} s each. You can keep looking around.`; $('#areaDlBar').style.width = (p.done / p.total * 100) + '%'; }
   }
   // Saved areas
-  $('#savedH').hidden = !areas.length; $('#gridTog').hidden = !areas.length && !AR.pin; $('#grid').checked = S.grid;
+  $('#savedH').hidden = !areas.length; $('#landHint').hidden = !areas.length; $('#gridTog').hidden = !areas.length && !AR.pin; $('#grid').checked = S.grid;
   $('#areaList').innerHTML = areas.map(a => {
     const p = areaProg.get(a.id), squares = a.cells.filter(c => c.n).length;
     const st = p && p.done < p.total ? `downloading ${p.done} of ${p.total}` : a.stored >= a.total ? 'all stored' : `${a.stored} of ${a.total} sheets stored`;
-    return `<li><button class="go" data-go="${esc(a.id)}"><b>${esc(a.name)}</b><small>${squares} square${squares === 1 ? '' : 's'} · ${st}</small></button><button class="sm" data-a3="${esc(a.id)}" aria-label="Open ${esc(a.name)} in 3D">3D</button><button class="sm" data-del="${esc(a.id)}" aria-label="Remove ${esc(a.name)} from the list">✕</button></li>`;
+    const home = a.id === landing;
+    return `<li><button class="go" data-go="${esc(a.id)}"><b>${esc(a.name)}</b><small>${home ? 'opens here · ' : ''}${squares} square${squares === 1 ? '' : 's'} · ${st}</small></button><button class="sm star" data-home="${esc(a.id)}" aria-pressed="${home}" aria-label="${home ? 'Stop opening the app on' : 'Open the app on'} ${esc(a.name)}" title="${home ? 'The app opens here. Click to undo.' : 'Open the app here'}">${home ? '★' : '☆'}</button><button class="sm" data-a3="${esc(a.id)}" aria-label="Open ${esc(a.name)} in 3D">3D</button><button class="sm" data-del="${esc(a.id)}" aria-label="Remove ${esc(a.name)} from the list">✕</button></li>`;
   }).join('');
   $('#budgetHint').textContent = `This device: about ${BUDGET.squares} squares comfortably${BUDGET.reported ? '' : BUDGET.phone ? ' (a cautious guess: this browser does not report its memory)' : ' (estimated: this browser does not report its memory)'}.`;
 }
@@ -1141,7 +1162,17 @@ function localPlaces(q) {
   }
   return out.sort((a, b) => a.d - b.d).slice(0, 5);
 }
+/** Results for typed or pasted coordinates (any common format), or null when the text is not coordinates. */
+function coordResults(q) {
+  const c = parseCoords(q); if (!c) return null;
+  const out = [{ name: fmtCoords(c), kind: 'coordinates', detail: c.label, lat: c.lat, lon: c.lon, coord: true }];
+  out.push({ name: 'Drop a 50 cm pin here', kind: '', detail: 'shows its 1 km square; nothing downloads until you press Load', lat: c.lat, lon: c.lon, coord: true, pin: true });
+  if (couldSwap(q, c)) out.push({ name: fmtCoords({ lat: c.lon, lon: c.lat }), kind: 'coordinates', detail: 'read the other way round (longitude first)', lat: c.lon, lon: c.lat, coord: true });
+  return out;
+}
 async function runSearch(q, full) {
+  const coords = coordResults(q);
+  if (coords) { ++searchSeq; showPlaces(coords); if (full) { goTo(coords[0]); $('#results').hidden = true; } return; }
   const seq = ++searchSeq, local = localPlaces(q);
   showPlaces(local, full ? 'Searching…' : 'Looking for suggestions…');
   if (local.length) $('#results').insertAdjacentHTML('beforeend', `<li><button disabled>${full ? 'Searching everywhere…' : 'Looking for more…'}</button></li>`);
@@ -1175,6 +1206,13 @@ $('#search').addEventListener('submit', e => {
 });
 function goTo(r) {
   V.mx = lonToX(r.lon); V.my = latToY(r.lat);
+  if (r.coord) {
+    // Coordinates: zoom close, mark the spot, and let the title follow the place name there.
+    V.z = Math.max(V.z, 16); marker = { mx: V.mx, my: V.my }; titleLock = null;
+    if (S.d3) { S.d3 = false; ui(); }
+    if (r.pin) placePin(r.lon, r.lat);
+    draw(); idle(); return;
+  }
   if (r.bbox && r.bbox[1] - r.bbox[0] > 0.004) {
     const [s, n, w, e] = r.bbox, span = Math.max((lonToX(e) - lonToX(w)) / W, (latToY(n) - latToY(s)) / H) * 1.2;
     V.z = clamp(Math.log2(WORLD / (256 * Math.max(span, 0.1))), 3, 17);
@@ -1222,6 +1260,9 @@ function ui() {
   document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === p.mode || (b.dataset.m === 'chm' && S.mode === 'chm' && p.mode === 'chm')));
   $('#modeHint').textContent = HINTS[p.mode];
   document.querySelectorAll('[data-for]').forEach(el => el.classList.toggle('off', !el.dataset.for.split(' ').includes(p.mode)));
+  document.querySelectorAll('#lights button').forEach(b => b.setAttribute('aria-pressed', S.light === b.dataset.l));
+  $('#lightHint').textContent = S.light === 'custom' ? 'Or set the light yourself below. Light from the north-west (the default) reads best seen from above.'
+    : `${S.light[0].toUpperCase() + S.light.slice(1)} sun from ${S.az}°, ${S.alt}° high${S.mode === 'hs' ? ', in its colours' : ''}. Seen from above, light from the south can make hollows look like bumps; in 3D it looks natural.`;
   $('#opPos').setAttribute('aria-pressed', S.opn === 'pos'); $('#opNeg').setAttribute('aria-pressed', S.opn === 'neg'); $('#hrO').textContent = S.hr + ' m';
   $('#azO').textContent = S.az + '°'; $('#altO').textContent = S.alt + '°'; $('#exO').textContent = S.ex + '×'; $('#rO').textContent = S.r + ' m'; $('#rgO').textContent = '±' + S.rg + ' m';
   $('#opO').textContent = Math.round(S.op * 100) + '%'; $('#op').value = S.op;
@@ -1254,6 +1295,10 @@ document.querySelectorAll('[data-base]').forEach(b => b.onclick = () => { const 
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => { S.mode = b.dataset.m; after(); });
 $('#labels').onchange = e => { S.labels = e.target.checked; after(); };
 $('#grid').onchange = e => { S.grid = e.target.checked; after(); };
+document.querySelectorAll('#lights button').forEach(b => b.onclick = () => {
+  const l = LIGHTS[b.dataset.l]; S.light = b.dataset.l; S.az = l.az; S.alt = l.alt;
+  $('#az').value = S.az; $('#alt').value = S.alt; after();
+});
 $('#opPos').onclick = () => { S.opn = 'pos'; after(); }; $('#opNeg').onclick = () => { S.opn = 'neg'; after(); };
 $('#pinBtn').onclick = $('#pinTool').onclick = () => { if (S.d3) { S.d3 = false; ui(); draw(); } setPinning(!AR.pinning); };
 $('#pinCancel').onclick = () => setPinning(false);
@@ -1264,7 +1309,12 @@ $('#ringLess').onclick = () => { AR.rings = Math.max(0, AR.rings - 1); fetchArea
 $('#areaLoad').onclick = () => loadArea();
 $('#areaList').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
-  const a = areas.find(x => x.id === (b.dataset.go || b.dataset.a3 || b.dataset.del)); if (!a) return;
+  const a = areas.find(x => x.id === (b.dataset.go || b.dataset.a3 || b.dataset.del || b.dataset.home)); if (!a) return;
+  if (b.dataset.home) {
+    landing = landing === a.id ? null : a.id; ui();
+    await fetch('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ landing }) }).catch(() => {});
+    return;
+  }
   if (b.dataset.del) {
     await fetch(`/api/areas?id=${encodeURIComponent(a.id)}`, { method: 'DELETE' }).catch(() => {});
     if (AR.id === a.id) AR.id = null;
@@ -1275,7 +1325,7 @@ $('#areaList').onclick = async e => {
 };
 for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op', 'hr']) {
   const el = $('#' + id);
-  el.oninput = () => { S[id] = +el.value; ui(); if (!S.d3) { if (id === 'op') cvRelief.style.opacity = S.op; else draw(); } };
+  el.oninput = () => { S[id] = +el.value; if (id === 'az' || id === 'alt') S.light = 'custom'; ui(); if (!S.d3) { if (id === 'op') cvRelief.style.opacity = S.op; else draw(); } };
   el.onchange = () => { S[id] = +el.value; after(); };
 }
 document.addEventListener('keydown', e => {
@@ -1288,7 +1338,10 @@ document.addEventListener('keydown', e => {
 });
 $('#zin').onclick = () => (S.d3 ? G3.zoom(1 / 1.4) : setZoom(V.z + 1));
 $('#zout').onclick = () => (S.d3 ? G3.zoom(1.4) : setZoom(V.z - 1));
-$('#home').onclick = () => { if (S.d3) return G3.home(); V.mx = lonToX(CFG.home.lon); V.my = latToY(CFG.home.lat); V.z = CFG.home.z; marker = null; titleLock = null; draw(); idle(); };
+$('#home').onclick = () => {
+  if (S.d3) return G3.home();
+  const la = areas.find(a => a.id === landing); if (la) return openArea(la);
+  V.mx = lonToX(CFG.home.lon); V.my = latToY(CFG.home.lat); V.z = CFG.home.z; marker = null; titleLock = null; draw(); idle(); };
 
 /* ---------- 2D pointer ---------- */
 const pts = new Map(); let swiping = false, pinch0 = null, tap = null;
@@ -1354,5 +1407,7 @@ window.__lidar = { G3 };   // for tests
   V.mx = lonToX(lon); V.my = latToY(lat); V.z = m ? clamp(+m[3], 2, 21) : CFG.home.z;
   if (!m) { setTitle(CFG.home.title); titleLock = { mx: V.mx, my: V.my, z: V.z }; }
   new ResizeObserver(resize).observe($('#stage'));
-  ui(); resize(); idle(); refreshAreas();
+  ui(); resize(); idle();
+  // Opened without a place in the link: go to the landing area, if one is chosen.
+  refreshAreas().then(() => { const la = !m && areas.find(a => a.id === landing); if (la) openArea(la); });
 }

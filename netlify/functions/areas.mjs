@@ -1,6 +1,7 @@
 // /api/areas — the saved list of loaded areas.
 //   GET                 list, newest first, with how many of each area's sheets are stored
 //   POST  {area}        add or update one area
+//   POST  {landing: id} choose the area the app opens on (null for none)
 //   DELETE ?id=…        remove one from the list (downloaded data is kept)
 import { byId } from '../../adapters/index.mjs';
 import { json } from '../../lib/http.mjs';
@@ -30,10 +31,17 @@ export default async req => {
       let i = 0;
       out.push({ ...a, cells: a.cells.map(c => ({ ring: c.ring, n: c.units.length, s: c.units.reduce(acc => acc + (st[i++] ? 1 : 0), 0) })), stored: st.filter(Boolean).length, total: units.length });
     }
-    return json({ areas: out.sort((x, y) => y.t - x.t) });
+    const landing = (await store.getJSON('landing')) || null;
+    return json({ areas: out.sort((x, y) => y.t - x.t), landing: list.some(a => a.id === landing) ? landing : null });
   }
   if (req.method === 'POST') {
-    const a = clean(await req.json().catch(() => null));
+    const body = await req.json().catch(() => null);
+    if (body && 'landing' in body && !body.id) {
+      const id = body.landing && list.some(a => a.id === body.landing) ? body.landing : null;
+      await store.setJSON('landing', id);
+      return json({ ok: true, landing: id });
+    }
+    const a = clean(body);
     if (!a || a.lon == null || a.lat == null) return json({ error: 'bad area' }, 400);
     const next = [a, ...list.filter(x => x.id !== a.id)].slice(0, 100);
     await store.setJSON(KEY, next);

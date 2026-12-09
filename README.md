@@ -12,7 +12,14 @@ squares around it (3 × 3, then rounding off towards a circle: 9, 21, 37… squa
 Nothing downloads until you press **Load this area**. The panel shows how many sheets that costs and
 warns when the area is bigger than this device handles comfortably (estimated from the memory the
 browser reports, or a cautious guess where it reports none). Loaded areas are kept in a list to reopen
-or view in 3D.
+or view in 3D; a ★ marks the one the app opens on (and HOME goes to).
+
+The search box also takes coordinates in any common form: decimal degrees, degrees-minutes-seconds,
+hemisphere letters (N/S/E/W/O), Google Maps / OpenStreetMap / Apple Maps links, `geo:` links,
+PT-TM06 metres (EPSG:3763, the DGT grid) and UTM (with a zone, or zone 29N assumed).
+
+Hillshade has five times of day (dawn, morning, midday, afternoon, dusk) with the sun's direction,
+height and colours, or a custom light. In 3D, place names and area squares start switched off.
 
 ## Run it on your own computer
 
