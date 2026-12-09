@@ -1511,6 +1511,8 @@ function showTab(t) {
   document.querySelectorAll('.tabs [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
   document.querySelectorAll('.panel').forEach(p => (p.hidden = p.id !== 'p-' + t));
   try { localStorage.setItem('lidar-tab', t); } catch {}
+  // Area work (pins, squares, quick look) happens on the 2D map.
+  if (t === 'area' && S.d3) $('#d2').click();
 }
 document.querySelectorAll('.tabs [data-tab]').forEach(b => b.onclick = () => { showTab(b.dataset.tab); $('#tray').scrollTop = 0; });
 $('.tabs').addEventListener('keydown', e => {
