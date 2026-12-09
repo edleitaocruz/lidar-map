@@ -115,7 +115,8 @@ async function getCoverage(layer, b, interp = true) {
       if (interp && /interpol/i.test(msg)) return getCoverage(layer, b, false);
       throw new Error(`Madeira server: ${msg || r.status}`);
     }
-    const t = readTiff(buf);
+    if (debugDir) { const fs = await import('node:fs'); fs.mkdirSync(debugDir, { recursive: true }); if (!fs.existsSync(`${debugDir}/sample.tif`)) fs.writeFileSync(`${debugDir}/sample.tif`, buf); }
+    const t = readTiff(buf, { needGeo: false });
     if (t.w !== 256 || t.h !== 256) throw new Error(`Madeira server sent ${t.w}×${t.h}`);
     for (let i = 0; i < t.z.length; i++) { const v = t.z[i]; if (!(v > -500 && v < 7000)) t.z[i] = NaN; }
     return t.z;
@@ -177,5 +178,6 @@ export default {
     const [w, s, e, nn] = tileBounds(z, tx, ty), zz = await getCoverage(l[0], [mx(w), my(s), mx(e), my(nn)]);
     const v = [...zz].filter(a => a === a);
     console.log(`Sample tile over Funchal: ${v.length} of 65536 pixels with data, heights ${v.length ? Math.min(...v).toFixed(1) + '–' + Math.max(...v).toFixed(1) + ' m' : 'none'}`);
+    if (v.length) console.log('Madeira works. Start the app with: node local.mjs');
   },
 };
