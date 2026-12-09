@@ -647,18 +647,26 @@ const G3 = (() => {
      for big areas, so the tiles fit the browser's tile memory). Never the 30 m global terrain: mixing the two
      leaves steps between squares. Missing pieces stay open until they arrive. */
   function areaOpts() {
-    if (!reg || !reg.polys) return {};
-    const k = Math.max(reg.ww, reg.wh) / (WORLD / 2 ** 16) <= 16 ? 16 : 15;
-    return { minDetail: k, detailOnly: true, levelWs: resAt(k) };
+    if (!reg) return {};
+    if (reg.polys) {
+      const k = Math.max(reg.ww, reg.wh) / (WORLD / 2 ** 16) <= 16 ? 16 : 15;
+      return { minDetail: k, detailOnly: true, levelWs: resAt(k), waitK: k };
+    }
+    // A window: the sharpest tile level at which the whole view needs at most ~160 tiles, so they all fit in
+    // memory and arrive in reasonable time (pieces served live, like Madeira's, are slow).
+    let k = 18;
+    while (k > 3 && (Math.ceil(reg.ww / (WORLD / 2 ** k)) + 1) * (Math.ceil(reg.wh / (WORLD / 2 ** k)) + 1) > 160) k--;
+    return { levelWs: resAt(k), waitK: k };
   }
   /** Asks for the area's tiles and waits (with progress) until they are in, so the model is built once, complete. */
   async function waitTiles() {
-    const o = areaOpts(); if (!o.minDetail || !detail) return;
-    const k = o.minDetail, n = 2 ** k, tw = WORLD / n, surf = meshSurface(), boxes = reg.polys.map(boxOf);
+    const o = areaOpts(); if (!o.waitK || !detail || !detailUsable()) return;
+    const k = clamp(o.waitK, detail.minZoom, detailMaxZoom(reg.wx0, reg.wy0 - reg.wh, reg.wx0 + reg.ww, reg.wy0)), n = 2 ** k, tw = WORLD / n, surf = meshSurface();
+    const boxes = reg.polys ? reg.polys.map(boxOf) : [[reg.wx0, reg.wy0 - reg.wh, reg.wx0 + reg.ww, reg.wy0]];
     const tx0 = Math.floor((reg.wx0 + HALF) / tw), tx1 = Math.floor((reg.wx0 + reg.ww + HALF) / tw);
     const ty0 = Math.floor((HALF - reg.wy0) / tw), ty1 = Math.floor((HALF - (reg.wy0 - reg.wh)) / tw);
     const cx = (tx0 + tx1) / 2, cy = (ty0 + ty1) / 2, t0 = performance.now();
-    busy(true, 'Loading the area’s terrain…');
+    busy(true, reg.polys ? 'Loading the area’s terrain…' : 'Loading the terrain…');
     try {
       while (S.d3 && performance.now() - t0 < 120000) {
         let wait = 0, total = 0;
@@ -670,7 +678,7 @@ const G3 = (() => {
           if (!t || t.st === 'loading') wait++;
         }
         if (!wait) break;
-        $('#busy').textContent = `Loading the area’s terrain… ${Math.floor((1 - wait / total) * 100)}%`;
+        $('#busy').textContent = `${reg.polys ? 'Loading the area’s terrain' : 'Loading the terrain'}… ${Math.floor((1 - wait / total) * 100)}%`;
         await new Promise(r => setTimeout(r, 500));
       }
     } finally { busy(false); }
@@ -1670,7 +1678,7 @@ function idle() {
   }, 450);
 }
 
-window.__lidar = { G3 };   // for tests
+window.__lidar = { G3, tiles, get detail() { return detail; }, detailUsable: () => detailUsable() };   // for tests
 
 /* ---------- start ---------- */
 {

@@ -102,6 +102,7 @@ http.createServer(async (req, res) => {
     return res.end(`<?xml version="1.0"?><wcs:WCS_Capabilities xmlns:wcs="http://www.opengis.net/wcs" xmlns:gml="http://www.opengis.net/gml"><wcs:ContentMetadata>${cov('EL_modelodigitalterreno_madeira10m:mdt_madeira_10m', 'Modelo Digital do Terreno da Ilha da Madeira 10m', [-17.3, 32.6, -16.6, 32.9])}${cov('EL_mdt_portosanto5m:mdt_portosanto_5m', 'MDT Porto Santo 5m', [-16.45, 32.98, -16.25, 33.12])}${cov('OT_declives:declives_madeira', 'Declives da Ilha da Madeira 10m', [-17.3, 32.6, -16.6, 32.9])}</wcs:ContentMetadata></wcs:WCS_Capabilities>`);
   }
   if (url.pathname === '/fake/madeira/wcs') {
+    if (process.env.FAKE_MADEIRA_DELAY) await new Promise(r => setTimeout(r, +process.env.FAKE_MADEIRA_DELAY));
     const q = url.searchParams, b = (q.get('bbox') || '').split(',').map(Number), w = +q.get('width'), h = +q.get('height');
     if ((q.get('coverage') || '').includes('portosanto') && q.get('interpolation')) { res.writeHead(400, { 'Content-Type': 'application/xml' }); return res.end('<ServiceExceptionReport><ServiceException>Interpolation method not supported</ServiceException></ServiceExceptionReport>'); }
     const R = 6378137, z = new Float32Array(w * h), rx = (b[2] - b[0]) / w, ry = (b[3] - b[1]) / h;
