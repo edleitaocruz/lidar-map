@@ -1,6 +1,7 @@
 // /api/areas — the saved list of loaded areas.
 //   GET                 list, newest first, with how many of each area's sheets are stored
 //   POST  {area}        add or update one area
+//   POST  {rename: id, name} rename one
 //   POST  {landing: id} choose the area the app opens on (null for none)
 //   DELETE ?id=…        remove one from the list (downloaded data is kept)
 import { byId } from '../../adapters/index.mjs';
@@ -36,6 +37,12 @@ export default async req => {
   }
   if (req.method === 'POST') {
     const body = await req.json().catch(() => null);
+    if (body && body.rename && !body.id) {
+      const name = String(body.name || '').trim().slice(0, 120);
+      if (!name) return json({ error: 'empty name' }, 400);
+      await store.setJSON(KEY, list.map(a => (a.id === body.rename ? { ...a, name } : a)));
+      return json({ ok: true });
+    }
     if (body && 'landing' in body && !body.id) {
       const id = body.landing && list.some(a => a.id === body.landing) ? body.landing : null;
       await store.setJSON('landing', id);

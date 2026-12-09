@@ -929,6 +929,30 @@ async function loadArea() {
   runFetches(); ui();
 }
 
+/** Turns a saved area's name into a text box: Enter or leaving the box saves, Escape cancels. */
+function renameArea(a, li) {
+  const go = li.querySelector('.go'), small = go.querySelector('small').outerHTML;
+  const box = document.createElement('div'); box.className = 'ren';
+  box.innerHTML = `<input type="text" maxlength="120" aria-label="New name for ${esc(a.name)}">${small}`;
+  go.replaceWith(box);
+  const inp = box.querySelector('input'); inp.value = a.name; inp.focus(); inp.select();
+  let done = false;
+  const finish = async save => {
+    if (done) return; done = true;
+    const name = inp.value.trim();
+    box.classList.remove('ren');            // lets the list redraw again
+    if (save && name && name !== a.name) {
+      a.name = name;
+      if (AR.id === a.id) { AR.name = name; setTitle(name); titleLock = { mx: V.mx, my: V.my, z: V.z }; }
+      const p = areaProg.get(a.id); if (p) p.name = name;
+      await fetch('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rename: a.id, name }) }).catch(() => {});
+    }
+    ui();
+  };
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); });
+  inp.addEventListener('blur', () => finish(true));
+}
+
 function areaSheetDone(u, ok) {
   const p = areaProg.get(u.area);
   if (p) { p.done++; if (!ok) p.failed++; }
@@ -1064,11 +1088,11 @@ function areaUi() {
   }
   // Saved areas
   $('#savedH').hidden = !areas.length; $('#landHint').hidden = !areas.length; $('#gridTog').hidden = !areas.length && !AR.pin; $('#grid').checked = S.grid;
-  $('#areaList').innerHTML = areas.map(a => {
+  if (!$('#areaList .ren')) $('#areaList').innerHTML = areas.map(a => {
     const p = areaProg.get(a.id), squares = a.cells.filter(c => c.n).length;
     const st = p && p.done < p.total ? `downloading ${p.done} of ${p.total}` : a.stored >= a.total ? 'all stored' : `${a.stored} of ${a.total} sheets stored`;
     const home = a.id === landing;
-    return `<li><button class="go" data-go="${esc(a.id)}"><b>${esc(a.name)}</b><small>${home ? 'opens here · ' : ''}${squares} square${squares === 1 ? '' : 's'} · ${st}</small></button><button class="sm star" data-home="${esc(a.id)}" aria-pressed="${home}" aria-label="${home ? 'Stop opening the app on' : 'Open the app on'} ${esc(a.name)}" title="${home ? 'The app opens here. Click to undo.' : 'Open the app here'}">${home ? '★' : '☆'}</button><button class="sm" data-a3="${esc(a.id)}" aria-label="Open ${esc(a.name)} in 3D">3D</button><button class="sm" data-del="${esc(a.id)}" aria-label="Remove ${esc(a.name)} from the list">✕</button></li>`;
+    return `<li><button class="go" data-go="${esc(a.id)}"><b>${esc(a.name)}</b><small>${home ? 'opens here · ' : ''}${squares} square${squares === 1 ? '' : 's'} · ${st}</small></button><button class="sm star" data-home="${esc(a.id)}" aria-pressed="${home}" aria-label="${home ? 'Stop opening the app on' : 'Open the app on'} ${esc(a.name)}" title="${home ? 'The app opens here. Click to undo.' : 'Open the app here'}">${home ? '★' : '☆'}</button><button class="sm" data-ren="${esc(a.id)}" aria-label="Rename ${esc(a.name)}" title="Rename">✎</button><button class="sm" data-a3="${esc(a.id)}" aria-label="Open ${esc(a.name)} in 3D">3D</button><button class="sm" data-del="${esc(a.id)}" aria-label="Remove ${esc(a.name)} from the list">✕</button></li>`;
   }).join('');
   $('#budgetHint').textContent = `This device: about ${BUDGET.squares} squares comfortably${BUDGET.reported ? '' : BUDGET.phone ? ' (a cautious guess: this browser does not report its memory)' : ' (estimated: this browser does not report its memory)'}.`;
 }
@@ -1309,7 +1333,8 @@ $('#ringLess').onclick = () => { AR.rings = Math.max(0, AR.rings - 1); fetchArea
 $('#areaLoad').onclick = () => loadArea();
 $('#areaList').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
-  const a = areas.find(x => x.id === (b.dataset.go || b.dataset.a3 || b.dataset.del || b.dataset.home)); if (!a) return;
+  const a = areas.find(x => x.id === (b.dataset.go || b.dataset.a3 || b.dataset.del || b.dataset.home || b.dataset.ren)); if (!a) return;
+  if (b.dataset.ren) return renameArea(a, b.closest('li'));
   if (b.dataset.home) {
     landing = landing === a.id ? null : a.id; ui();
     await fetch('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ landing }) }).catch(() => {});

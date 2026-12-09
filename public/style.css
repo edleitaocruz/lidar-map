@@ -66,7 +66,7 @@ button.wide[aria-pressed=true]{background:transparent;color:var(--acc)}
 .cost{font-size:13.5px;margin:10px 0 0}
 .cost .warn{color:var(--warn)}
 .areas{list-style:none;margin:0;padding:0}
-.areas li{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:4px;align-items:center;border-top:1px solid var(--line)}
+.areas li{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto auto;gap:4px;align-items:center;border-top:1px solid var(--line)}
 .areas li:first-child{border-top:0}
 .areas button{font:inherit;color:inherit;background:transparent;border:0;cursor:pointer;min-height:44px;text-align:left;padding:4px 2px}
 .areas .go b{display:block;font-size:14px;font-weight:700}
@@ -111,3 +111,6 @@ canvas[hidden],.ov[hidden]{display:none}
 }
 .tog[hidden]{display:none}
 .areas .star{font-size:18px;color:var(--mute)}.areas .star[aria-pressed=true]{color:var(--acc)}
+.areas .ren{padding:4px 2px}.areas .ren input{width:100%;font:inherit;font-weight:700;font-size:14px;color:inherit;background:var(--field,transparent);border:1px solid var(--acc);border-radius:8px;padding:6px 8px;min-height:36px}
+.areas .ren small{display:block;color:var(--mute);font-size:12.5px;margin-top:2px}
+.areas .sm{min-width:34px}
