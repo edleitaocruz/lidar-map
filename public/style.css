@@ -124,3 +124,16 @@ canvas[hidden],.ov[hidden]{display:none}
 .tabs button[aria-selected=true]{color:var(--acc);border-bottom-color:var(--acc)}
 .tabs button:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 .panel>.sec:first-child{border-top:0;margin-top:0;padding-top:8px}
+/* Active tab: filled, so it reads at a glance. */
+.tabs button[aria-selected=true]{background:var(--acc);color:var(--accInk);border-radius:9px 9px 0 0;border-bottom-color:var(--acc)}
+button.wide.alt{background:transparent;color:var(--acc);border-color:var(--acc)}
+button.wide.alt:disabled{opacity:.45;cursor:not-allowed}
+/* Settings (gear), always reachable from the map */
+.settings{top:12px;right:64px;width:300px;max-width:calc(100% - 80px);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:12px 14px 6px;box-shadow:0 10px 30px rgba(0,0,0,.35);z-index:6}
+.settings h2{font-size:15px;font-weight:700;margin:0 0 4px;font-stretch:100%}
+.settings .tog small{padding-left:30px}
+.tools #gear[aria-expanded=true]{background:var(--acc);color:var(--accInk)}
+.tools #gear svg{display:block;margin:auto}
+/* North arrow */
+.north{bottom:78px;right:12px;width:44px;height:52px;border:0;border-radius:10px;background:rgba(16,19,17,.82);color:#e9e4d8;cursor:pointer;padding:0;display:grid;place-items:center}
+.north svg{transition:transform .08s linear}

@@ -49,12 +49,17 @@
       </div>
       <div class="dl" id="areaDl" hidden><span id="areaDlText"></span><i><b id="areaDlBar"></b></i></div>
     </div>
-    <label class="tog" id="pinTog"><input type="checkbox" id="pinShow" checked> Show the pin<small>the area's pin, in 2D and in 3D (each set separately). Press <b>P</b> to switch.</small></label>
-    <label class="tog" id="gridTog"><input type="checkbox" id="grid" checked> Show the squares<small>outlines of pinned and saved areas. Set separately in 2D and 3D (off in 3D at first). Press <b>G</b> to switch.</small></label>
     <h3 id="savedH" hidden>Saved areas</h3>
     <ul class="areas" id="areaList"></ul>
     <p class="hint" id="landHint" hidden>★ marks the area the app opens on (and HOME goes to). Click a star to choose it.</p>
     <p class="hint" id="budgetHint"></p>
+  </div>
+
+  <div class="sec" id="quickSec">
+    <h2>Quick look <small>2 m</small></h2>
+    <p class="hint">Coarser LiDAR for everything on screen, to scout before pinning a 50 cm area. Nothing at 2 m downloads unless you ask.</p>
+    <button id="load2m" class="wide alt">Load 2 m terrain for this screen</button>
+    <p class="hint" id="q2Hint"></p>
   </div>
 
   <div class="sec">
@@ -65,6 +70,15 @@
   </section>
   <section class="panel" id="p-view" role="tabpanel" aria-labelledby="tab-view" hidden>
   <div class="sec">
+    <h2>View</h2>
+    <div class="seg two" role="group" aria-label="View">
+      <button id="d2" aria-pressed="true">2D map<small>plan view</small></button>
+      <button id="d3" aria-pressed="false">3D view<small>orbit</small></button>
+    </div>
+    <p class="hint" id="d3Hint" hidden>3D shows your loaded area. Drag to orbit, right-drag or Shift-drag to pan, scroll or pinch to zoom.</p>
+  </div>
+
+  <div class="sec">
     <h2>Surface</h2>
     <div class="seg three" role="group" aria-label="Surface">
       <button id="vDTM" aria-pressed="true">Bare earth<small>no trees</small></button>
@@ -72,11 +86,6 @@
       <button id="vSW" aria-pressed="false">Swipe<small>compare</small></button>
     </div>
     <p class="hint" id="surfHint">Press <b>T</b> to flip between the two.</p>
-    <div class="seg two" role="group" aria-label="View">
-      <button id="d2" aria-pressed="true">2D map<small>plan view</small></button>
-      <button id="d3" aria-pressed="false">3D view<small>orbit</small></button>
-    </div>
-    <p class="hint" id="d3Hint" hidden>3D shows your loaded area. Drag to orbit, right-drag or Shift-drag to pan, scroll or pinch to zoom.</p>
   </div>
 
   <div class="sec">
@@ -86,8 +95,6 @@
       <button data-base="map" aria-pressed="false">Map<small>streets</small></button>
       <button data-base="sat" aria-pressed="false">Satellite<small>imagery</small></button>
     </div>
-    <label class="tog"><input type="checkbox" id="labels" checked> Place names on the relief<small>villages, hamlets, peaks, archaeological sites. Set separately in 2D and 3D (off in 3D at first).</small></label>
-    <div class="rng"><span>Relief opacity</span><output id="opO"></output><input id="op" type="range" min="0" max="1" step="0.05" value="1"></div>
   </div>
 
   </section>
@@ -137,6 +144,7 @@
   <canvas id="gl2" aria-hidden="true" hidden></canvas>
   <div class="ov badge" id="badge"></div>
   <div class="ov tools">
+    <button id="gear" aria-label="Settings" aria-expanded="false" aria-controls="settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg></button>
     <button id="zin" aria-label="Zoom in">+</button>
     <button id="zout" aria-label="Zoom out">−</button>
     <button id="pinTool" class="txt" aria-label="Drop a pin for a 50 cm area" aria-pressed="false">PIN</button>
@@ -144,6 +152,14 @@
   </div>
   <div class="ov read" id="read">Move over the map</div>
   <div class="ov scale" id="scale"><span></span><i></i></div>
+  <button class="ov north" id="north" aria-label="North. In 3D, click to face north." title="North"><svg viewBox="0 0 32 40" width="26" height="32" aria-hidden="true"><text x="16" y="11" text-anchor="middle" font-size="11" font-weight="800" fill="currentColor" font-family="Archivo,sans-serif">N</text><path d="M16 14 L24 37 L16 31 L8 37 Z" fill="currentColor"/><path d="M16 14 L16 31 L8 37 Z" fill="rgba(0,0,0,.35)"/></svg></button>
+  <div class="ov settings" id="settings" role="dialog" aria-label="Settings" hidden>
+    <h2>Settings</h2>
+    <label class="tog"><input type="checkbox" id="labels" checked> Place names<small>villages, hamlets, peaks, archaeological sites, at a fixed size on screen. Separate for 2D and 3D (off in 3D at first).</small></label>
+    <label class="tog" id="pinTog"><input type="checkbox" id="pinShow" checked> Show the pin<small>the area's pin, in 2D and in 3D (each set separately). Press <b>P</b> to switch.</small></label>
+    <label class="tog" id="gridTog"><input type="checkbox" id="grid" checked> Show the squares<small>outlines of pinned and saved areas. Set separately in 2D and 3D (off in 3D at first). Press <b>G</b> to switch.</small></label>
+    <div class="rng in"><span>Relief opacity</span><output id="opO"></output><input id="op" type="range" min="0" max="1" step="0.05" value="1"></div>
+  </div>
   <div class="ov attrib" id="attrib"></div>
   <div class="ov busy" id="busy" hidden></div>
   <div class="ov pinning" id="pinning" hidden>Tap the map to drop the pin · <button id="pinCancel">Cancel</button></div>

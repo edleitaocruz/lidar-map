@@ -6,7 +6,8 @@ them, shade the ground for archaeology (hillshade, multi-light, slope, local rel
 canopy height, sky-view factor, positive/negative openness, Red Relief Image Map), lay it over a street
 map or satellite imagery, and orbit it in 3D.
 
-While you move around, the map uses the light 2 m data (and coarse global terrain outside Portugal).
+While you move around, the map shows the coarse global terrain (about 30 m). In the Area tab, **Quick look**
+loads the 2 m LiDAR for everything on screen, only when you ask.
 For full 50 cm detail, **drop a pin**: it shows the 1 km DGT square it falls in. **+** adds a ring of
 squares around it (3 × 3, then rounding off towards a circle: 9, 21, 37… squares), **−** removes one.
 Nothing downloads until you press **Load this area**. The panel shows how many sheets that costs and
@@ -19,7 +20,9 @@ hemisphere letters (N/S/E/W/O), Google Maps / OpenStreetMap / Apple Maps links, 
 PT-TM06 metres (EPSG:3763, the DGT grid) and UTM (with a zone, or zone 29N assumed).
 
 Hillshade has five times of day (dawn, morning, midday, afternoon, dusk) with the sun's direction,
-height and colours, or a custom light. In 3D, place names and area squares start switched off.
+height and colours, or a custom light. The gear button on the map holds place names, the pin, the area squares and relief opacity (each set
+separately in 2D and 3D; names and squares start off in 3D). Names are drawn flat at a fixed size, also in 3D.
+A north arrow turns with the 3D view; click it to face north.
 
 ## Run it on your own computer
 

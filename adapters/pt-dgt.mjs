@@ -12,7 +12,7 @@ import * as dgt from '../lib/dgt.mjs';
 const BLOCK = 500;           // sheet block size in pixels
 const CELL = 10000;          // index cell size in metres (EPSG:3763)
 const PT_BOX = [-9.6, 36.9, -6.15, 42.2];
-const MAX_SHEETS_PER_VIEW = 16;
+const MAX_SHEETS_PER_VIEW = 120;   // 2 m sheets for one "load this screen" request
 
 const coll = (surf, level) => `${surf === 'dsm' ? 'MDS' : 'MDT'}-${level}`;
 const MAX_RINGS = 8;

@@ -92,7 +92,6 @@ async function loadTile(k, url) {
     if (res.status === 204) {
       const why = res.headers.get('X-Tile-Status');
       if (!keepOld) tiles.set(k, { st: 'pending', why, t: performance.now() });
-      if (why === 'unsearched') schedulePrepare(true);
       return;
     }
     if (!res.ok) { if (!keepOld) tiles.set(k, { st: res.status === 404 ? 'empty' : 'error', t: performance.now() }); return; }
@@ -479,13 +478,12 @@ function lblFetchNext() {
     .finally(() => { lblBusy = false; setTimeout(lblFetchNext, 1100); });
 }
 /** Draws place names for a box into ctx (cw×ch px at ws metres per px); scale enlarges text for 3D textures. */
-function drawLabels(ctx, cw, ch, wx0, wy0, ws, scale) {
-  const z = Math.log2(WORLD / (256 * ws * scale));
-  if (z < 10) return;
+/** Place names worth showing at map zoom z inside a Mercator box, most important first (fetches missing label tiles). */
+function labelItems(x0, y0, x1, y1, z) {
+  if (z < 10) return [];
   const n = 2 ** LBL_Z, tw = WORLD / n;
-  const tx0 = Math.floor((wx0 + HALF) / tw), tx1 = Math.floor((wx0 + cw * ws + HALF) / tw);
-  const ty0 = Math.floor((HALF - wy0) / tw), ty1 = Math.floor((HALF - (wy0 - ch * ws)) / tw);
-  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 30) return;
+  const tx0 = Math.floor((x0 + HALF) / tw), tx1 = Math.floor((x1 + HALF) / tw), ty0 = Math.floor((HALF - y1) / tw), ty1 = Math.floor((HALF - y0) / tw);
+  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 30) return [];
   const items = [];
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
     const key = `${tx}/${ty}`; let t = lblTiles.get(key);
@@ -493,29 +491,43 @@ function drawLabels(ctx, cw, ch, wx0, wy0, ws, scale) {
     if (t.st === 'ok') items.push(...t.items);
   }
   lblFetchNext();
-  const shown = items.filter(p => PLACE_RANK[p.kind] && z >= PLACE_RANK[p.kind][1]).sort((a, b) => PLACE_RANK[a.kind][0] - PLACE_RANK[b.kind][0]);
-  const boxes = [];
+  return items.filter(p => PLACE_RANK[p.kind] && z >= PLACE_RANK[p.kind][1]).sort((a, b) => PLACE_RANK[a.kind][0] - PLACE_RANK[b.kind][0]);
+}
+/** One place name at screen x, y (font size fixed on screen), skipped if it would overlap one already drawn. */
+function drawLabel(ctx, p, x, y, scale, boxes) {
+  const [, , size] = PLACE_RANK[p.kind], fs = size * scale, special = p.kind === 'peak' || p.kind === 'archaeological_site' || p.kind === 'ruins';
+  const label = p.kind === 'peak' && p.ele ? `${p.name} ${Math.round(p.ele)} m` : p.name;
+  ctx.font = `${p.kind === 'city' || p.kind === 'town' || p.kind === 'village' ? 700 : 600} ${fs}px Archivo, system-ui, sans-serif`;
+  const w = ctx.measureText(label).width, ly = special ? y - fs * 0.9 : y, box = [x - w / 2 - 3, ly - fs * 0.6, x + w / 2 + 3, ly + fs * 0.6];
+  if (boxes.some(b => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) return;
+  boxes.push(box);
+  if (special) {
+    ctx.fillStyle = p.kind === 'peak' ? '#3a2f22' : '#7a2e12';
+    ctx.beginPath();
+    if (p.kind === 'peak') { ctx.moveTo(x, y - 4 * scale); ctx.lineTo(x + 4 * scale, y + 3 * scale); ctx.lineTo(x - 4 * scale, y + 3 * scale); }
+    else ctx.arc(x, y, 3.2 * scale, 0, 7);
+    ctx.fill();
+  }
+  ctx.lineWidth = 3.5 * scale; ctx.strokeStyle = 'rgba(250,248,242,0.92)'; ctx.strokeText(label, x, ly);
+  ctx.fillStyle = p.kind === 'archaeological_site' || p.kind === 'ruins' ? '#7a2e12' : '#1d211e'; ctx.fillText(label, x, ly);
+}
+function drawLabels(ctx, cw, ch, wx0, wy0, ws, scale, boxes = []) {
+  const z = Math.log2(WORLD / (256 * ws * scale));
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
-  for (const p of shown) {
+  for (const p of labelItems(wx0, wy0 - ch * ws, wx0 + cw * ws, wy0, z)) {
     const x = (p.mx - wx0) / ws, y = (wy0 - p.my) / ws;
     if (x < -50 || y < -20 || x > cw + 50 || y > ch + 20) continue;
-    const [, , size] = PLACE_RANK[p.kind], fs = size * scale, special = p.kind === 'peak' || p.kind === 'archaeological_site' || p.kind === 'ruins';
-    const label = p.kind === 'peak' && p.ele ? `${p.name} ${Math.round(p.ele)} m` : p.name;
-    ctx.font = `${p.kind === 'city' || p.kind === 'town' || p.kind === 'village' ? 700 : 600} ${fs}px Archivo, system-ui, sans-serif`;
-    const w = ctx.measureText(label).width, ly = special ? y - fs * 0.9 : y, box = [x - w / 2 - 3, ly - fs * 0.6, x + w / 2 + 3, ly + fs * 0.6];
-    if (boxes.some(b => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) continue;
-    boxes.push(box);
-    if (special) {
-      ctx.fillStyle = p.kind === 'peak' ? '#3a2f22' : '#7a2e12';
-      ctx.beginPath();
-      if (p.kind === 'peak') { ctx.moveTo(x, y - 4 * scale); ctx.lineTo(x + 4 * scale, y + 3 * scale); ctx.lineTo(x - 4 * scale, y + 3 * scale); }
-      else ctx.arc(x, y, 3.2 * scale, 0, 7);
-      ctx.fill();
-    }
-    ctx.lineWidth = 3.5 * scale; ctx.strokeStyle = 'rgba(250,248,242,0.92)'; ctx.strokeText(label, x, ly);
-    ctx.fillStyle = p.kind === 'archaeological_site' || p.kind === 'ruins' ? '#7a2e12' : '#1d211e'; ctx.fillText(label, x, ly);
+    drawLabel(ctx, p, x, y, scale, boxes);
   }
   ctx.restore();
+}
+/** The pin's name, beside the pin symbol whose point is at x, y. */
+function drawPinName(ctx, x, y, name, boxes) {
+  if (!name) return;
+  ctx.save(); ctx.font = '700 13px Archivo, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  const w = ctx.measureText(name).width; boxes && boxes.push([x - 12, y - 32, x + 16 + w, y - 10]);
+  ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(12,26,28,0.9)'; ctx.strokeText(name, x + 14, y - 21);
+  ctx.fillStyle = '#bfe9ee'; ctx.fillText(name, x + 14, y - 21); ctx.restore();
 }
 
 /* ---------- 2D drawing ---------- */
@@ -545,8 +557,9 @@ function paint() {
 function paintOver() {
   cOver.setTransform(DPR, 0, 0, DPR, 0, 0); cOver.clearRect(0, 0, W, H);
   // Village and place names over the relief, so small localities can be found by eye.
-  if (S.labels && S.base !== 'map') { const r = res(); drawLabels(cOver, W, H, V.mx - W / 2 * r, V.my + H / 2 * r, r, 1); }
-  drawAreas(cOver);
+  // Squares and pin first; place names then avoid the pin and its name.
+  const taken = drawAreas(cOver);
+  if (S.labels && S.base !== 'map') { const r = res(); drawLabels(cOver, W, H, V.mx - W / 2 * r, V.my + H / 2 * r, r, 1, taken); }
   const p = plan();
   if (p.right) {
     const x = S.swX * W;
@@ -637,23 +650,50 @@ const G3 = (() => {
   let meshInfo = null;
   const c2 = $('#gl2'), x2 = c2.getContext('2d');
   /** The pin in 3D: a thin stem from the ground up to the pin symbol, drawn over the model. */
+  /** Names and the pin over the 3D model, drawn flat on the screen at a fixed size, like a normal map. */
   function drawPin3D(MVP) {
     c2.width = c.width; c2.height = c.height; x2.setTransform(DPR, 0, 0, DPR, 0, 0);
-    const p = reg.pin; if (!S.pin3 || !p || !meshInfo) return;
-    const mx = lonToX(p.lon), my = latToY(p.lat), { z, nx, ny, sx, sy, zmin, ex } = meshInfo;
-    const fx = (mx - reg.wx0) / reg.ww, fy = (reg.wy0 - my) / reg.wh;
-    if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return;
-    const h = z[Math.round(fy * (ny - 1)) * nx + Math.round(fx * (nx - 1))], gy = ((h === h ? h : zmin) - zmin) * ex;
+    if (!meshInfo) return;
+    const { z, nx, ny, sx, sy, zmin, ex } = meshInfo, cw = c.width / DPR, ch = c.height / DPR;
     const proj = (x, y, zz) => {
       const v = [x, y, zz, 1], o = [0, 0, 0, 0];
       for (let r = 0; r < 4; r++) o[r] = MVP[r] * v[0] + MVP[4 + r] * v[1] + MVP[8 + r] * v[2] + MVP[12 + r] * v[3];
-      return o[3] > 0 ? [(o[0] / o[3] + 1) / 2 * c.width / DPR, (1 - o[1] / o[3]) / 2 * c.height / DPR] : null;
+      return o[3] > 0 ? [(o[0] / o[3] + 1) / 2 * cw, (1 - o[1] / o[3]) / 2 * ch] : null;
     };
-    const X = fx * sx - sx / 2, Z = fy * sy - sy / 2, a = proj(X, gy, Z), b = proj(X, gy + reg.size * 0.035, Z);
-    if (!a || !b) return;
-    x2.strokeStyle = '#4fb6c2'; x2.lineWidth = 2; x2.beginPath(); x2.moveTo(a[0], a[1]); x2.lineTo(b[0], b[1]); x2.stroke();
-    x2.fillStyle = '#4fb6c2'; x2.beginPath(); x2.arc(a[0], a[1], 3, 0, 7); x2.fill();
-    drawPinHead(x2, b[0], b[1]);
+    // A Mercator point on the model's ground, or null when off the model.
+    const ground = (mx, my, up = 0) => {
+      const fx = (mx - reg.wx0) / reg.ww, fy = (reg.wy0 - my) / reg.wh;
+      if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return null;
+      const h = z[Math.round(fy * (ny - 1)) * nx + Math.round(fx * (nx - 1))]; if (h !== h) return null;
+      return proj(fx * sx - sx / 2, (h - zmin) * ex + up, fy * sy - sy / 2);
+    };
+    const boxes = [];
+    // Pin first, so names give way to it.
+    let pinAt = null;
+    const p = reg.pin;
+    if (S.pin3 && p) {
+      const mx = lonToX(p.lon), my = latToY(p.lat), a = ground(mx, my), b = ground(mx, my, reg.size * 0.035);
+      if (a && b) {
+        x2.strokeStyle = '#4fb6c2'; x2.lineWidth = 2; x2.beginPath(); x2.moveTo(a[0], a[1]); x2.lineTo(b[0], b[1]); x2.stroke();
+        x2.fillStyle = '#4fb6c2'; x2.beginPath(); x2.arc(a[0], a[1], 3, 0, 7); x2.fill();
+        boxes.push([b[0] - 12, b[1] - 32, b[0] + 12, b[1] + 2]);
+        pinAt = b;
+      }
+    }
+    if (S.lab3) {
+      // Detail of names follows how close the camera is, as zooming would on a map.
+      const zEq = Math.log2(WORLD / (256 * Math.max(reg.ww, reg.wh) / Math.max(cw, ch))) + Math.log2(reg.size * 1.15 / cam.dist);
+      const items = labelItems(reg.wx0, reg.wy0 - reg.wh, reg.wx0 + reg.ww, reg.wy0, Math.min(zEq, 18));
+      x2.save(); x2.textAlign = 'center'; x2.textBaseline = 'middle'; x2.lineJoin = 'round';
+      if (pinAt) drawPinName(x2, pinAt[0], pinAt[1], reg.pin === AR.pin && AR.name ? AR.name : reg.name, boxes);
+      for (const it of items) {
+        if (reg.polys && !inPolys(reg.polys, it.mx, it.my)) continue;
+        const q = ground(it.mx, it.my); if (!q || q[0] < -40 || q[1] < -20 || q[0] > cw + 40 || q[1] > ch + 20) continue;
+        drawLabel(x2, it, q[0], q[1], 1, boxes);
+      }
+      x2.restore();
+    }
+    if (pinAt) { drawPinHead(x2, pinAt[0], pinAt[1]); if (!S.lab3) drawPinName(x2, pinAt[0], pinAt[1], reg.pin === AR.pin && AR.name ? AR.name : reg.name); }
   }
   function meshSurface() { const p = plan(); return p.mode === 'chm' ? 'dsm' : p.main === 'g' ? 'dtm' : p.main; }
   function buildMesh() {
@@ -696,7 +736,6 @@ const G3 = (() => {
     const ao = areaOpts(), img = rx.createImageData(tw, th); renderRelief(img.data, tw, th, wx0, wy0, ws, null, ao.levelWs || ws, ao); rx.putImageData(img, 0, 0);
     drawBase(cx, tw, th, wx0, wy0, ws);
     cx.globalAlpha = S.base === 'none' ? 1 : S.op; cx.drawImage(rel, 0, 0); cx.globalAlpha = 1;
-    if (S.labels && S.base !== 'map') drawLabels(cx, tw, th, wx0, wy0, ws, Math.max(1.5, tw / 800));
     if (reg.polys && S.grid) {
       // Thin outline of each square on the model, so the 1 km sheets stay readable.
       cx.strokeStyle = 'rgba(79,182,194,0.55)'; cx.lineWidth = Math.max(1, tw / 1600);
@@ -729,7 +768,7 @@ const G3 = (() => {
       const b = boxOf(a.polys.flat()), m = Math.max(b[2] - b[0], b[3] - b[1]) * 0.01;
       reg = { wx0: b[0] - m, wy0: b[3] + m, ww: b[2] - b[0] + 2 * m, wh: b[3] - b[1] + 2 * m, polys: a.polys, name: a.name, pin: a.pin };
     } else { const r = res(); reg = { wx0: V.mx - W / 2 * r, wy0: V.my + H / 2 * r, ww: W * r, wh: H * r }; }
-    resize(); await waitTiles(); await rebuild(false); schedulePrepare(true); return true;
+    resize(); await waitTiles(); await rebuild(false); return true;
   }
   function resize() { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -747,7 +786,7 @@ const G3 = (() => {
     gl.useProgram(prog); gl.uniformMatrix4fv(U.M, false, mul(P, view));
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(U.T, 0);
     gl.bindVertexArray(vao); gl.drawElements(gl.TRIANGLES, nIdx, gl.UNSIGNED_INT, 0); gl.bindVertexArray(null);
-    drawPin3D(mul(P, view));
+    drawPin3D(mul(P, view)); northUi();
   }
   const pts = new Map(); let mode = '', pinch = null;
   const clampD = v => clamp(v, reg.size * 0.01, reg.size * 6);
@@ -768,7 +807,7 @@ const G3 = (() => {
   const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
   c.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clampD(cam.dist * Math.exp(e.deltaY * 0.0012)); draw(); }, { passive: false });
-  return { enter, rebuild, render, resize, region: () => reg, lastBuilt: () => built, builds: () => builds, zoom: f => { cam.dist = clampD(cam.dist * f); draw(); }, home: () => { home(); draw(); } };
+  return { enter, rebuild, render, resize, region: () => reg, yaw: () => cam.yaw, faceNorth: () => { cam.yaw = 0; render(); }, lastBuilt: () => built, builds: () => builds, zoom: f => { cam.dist = clampD(cam.dist * f); draw(); }, home: () => { home(); draw(); } };
 })();
 
 /* ---------- detailed sources: discovery, downloads ---------- */
@@ -800,41 +839,51 @@ async function checkSources() {
   if (next) lastDetail = next;
   detail = next;
   if (changed) { ui(); draw(); }
-  if (detailUsable() && detail.needsPrepare) schedulePrepare(false);
+  q2Ui();
 }
 let lastDetail = null;            // the most recent detailed source seen (areas keep using it when you zoom out)
 
-function schedulePrepare(force) { clearTimeout(prepareT); prepareT = setTimeout(() => prepare(force), force ? 50 : 300); }
+/* 2 m terrain loads only when asked ("Load 2 m terrain for this screen"): every sheet on screen, nearest the centre first. */
+const MAX_2M = 120;
+let q2 = null;                  // last request: { n, stored, queued } for the screen it was made on
+function screenKm() {
+  const r = res(), k = Math.cos(yToLat(V.my) * D2R);
+  return [W * r * k / 1000, H * r * k / 1000];
+}
+function q2Ui() {
+  const btn = $('#load2m'), hint = $('#q2Hint'); if (!btn) return;
+  const src = detail;
+  $('#quickSec').hidden = !src;
+  if (!src) return;
+  const [wk, hk] = screenKm(), est = Math.ceil(wk + 1) * Math.ceil(hk + 1);
+  if (!src.ready) { btn.disabled = true; hint.textContent = src.message || 'The detailed data is not available right now.'; return; }
+  if (preparing) { btn.disabled = true; btn.textContent = 'Listing the sheets…'; hint.textContent = ''; return; }
+  btn.textContent = 'Load 2 m terrain for this screen';
+  if (est > MAX_2M) { btn.disabled = true; hint.textContent = `This screen covers about ${Math.round(wk * hk)} km² (${est} sheets). Zoom in until it's under ${MAX_2M} sheets.`; return; }
+  btn.disabled = false;
+  hint.textContent = viewTotal ? '' : q2 ? `Last request: ${q2.n} sheets, ${q2.stored} already stored${q2.queued ? `, ${q2.queued} downloaded` : ''}.` : `About ${est} sheets of 1 km for this screen, roughly ${Math.max(1, Math.round(est * 3 / 60))} min the first time. Stored after that.`;
+}
 
-const prepared = [];            // boxes whose 2 m sheets were already listed
-let lastForced = 0;
-async function prepare(force) {
-  if (!detailUsable() || preparing) return;
-  const id = detail.id, [w, s, e, n] = viewBbox();
-  const inside = prepared.some(p => p.id === id && w >= p.b[0] && s >= p.b[1] && e <= p.b[2] && n <= p.b[3]);
-  if (inside && !(force && Date.now() - lastForced > 10000)) return;
-  if (force) lastForced = Date.now();
-  // Ask for a box a little larger than the view, so small pans need no new listing.
-  const dx = (e - w) * 0.25, dy = (n - s) * 0.25, bbox = [w - dx, s - dy, e + dx, n + dy];
-  preparing = true;
+async function prepare() {
+  if (!detail || !detail.ready || preparing) return;
+  const id = detail.id, bbox = viewBbox();
+  preparing = true; q2Ui();
   try {
     const r = await fetch(`/api/prepare?src=${detail.id}&z=${Math.round(V.z)}&bbox=${bbox.map(v => v.toFixed(5)).join(',')}`);
     const j = await r.json();
     if (!r.ok) { fetchErr = j.error || `HTTP ${r.status}`; if (r.status === 401) detail.ready = false; ui(); return; }
     fetchErr = null;
-    const here = { id, b: bbox };
-    prepared.push(here);
-    // The newest view wins: its sheets (nearest the centre first) replace whatever was still queued.
+    // The newest request wins: its sheets (nearest the centre first) replace whatever was still queued.
     const wanted = j.units.filter(u => !u.cached && !inFlight.has(unitKey(u)));
-    const dropped = viewQ.filter(q => !wanted.some(u => unitKey(u) === unitKey(q))).length;
-    viewQ = wanted;
-    if (dropped) prepared.splice(0, prepared.length, here);
+    viewQ = wanted.map(u => ({ ...u, src: id }));
+    q2 = { n: j.units.length, stored: j.units.filter(u => u.cached).length, queued: wanted.length };
     viewDone = 0; viewTotal = viewQ.length + (current && !current.area ? 1 : 0);
-    retryPending();
+    retryPending(true);
     runFetches(); ui();
   } catch (e) { fetchErr = e.message; ui(); }
-  finally { preparing = false; }
+  finally { preparing = false; ui(); }
 }
+$('#load2m').onclick = () => prepare();
 
 function runFetches() {
   while (fetching < 1 && (viewQ.length || areaQ.length)) {
@@ -932,6 +981,7 @@ function areaSummary() {
 function placePin(lon, lat) {
   AR.pin = { lon, lat }; AR.rings = 0; AR.data = null; AR.id = null; AR.name = ''; AR.pinning = false;
   cvOver.classList.remove('pin');
+  const pin = AR.pin; pinName().then(n => { if (AR.pin === pin && !AR.name) { AR.name = n; draw(); } });
   fetchArea(); draw();
 }
 function setPinning(on) {
@@ -992,7 +1042,11 @@ function areaSheetDone(u, ok) {
     invalidateBoxes();
     if (u.cell) { const b = boxOf(ringToMerc(u.cell.ring)); markStale(b[0], b[1], b[2], b[3]); }
   }
-  if (p && p.done >= p.total) setTimeout(refreshAreas, 300);
+  if (p && p.done >= p.total) {
+    setTimeout(refreshAreas, 300);
+    // Everything is in: the natural next step is looking at it.
+    if (!p.failed && AR.id === u.area) showTab('view');
+  }
 }
 
 async function refreshAreas() {
@@ -1072,8 +1126,10 @@ function drawAreas(ctx) {
     }
     ctx.setLineDash([]);
   }
-  if (AR.pin && S.pin) { const [x, y] = toScr(lonToX(AR.pin.lon), latToY(AR.pin.lat)); drawPinHead(ctx, x, y); }
+  const taken = [];
+  if (AR.pin && S.pin) { const [x, y] = toScr(lonToX(AR.pin.lon), latToY(AR.pin.lat)); drawPinHead(ctx, x, y); taken.push([x - 12, y - 32, x + 12, y + 2]); drawPinName(ctx, x, y, AR.name, taken); }
   ctx.restore();
+  return taken;
 }
 
 function areaUi() {
@@ -1118,8 +1174,8 @@ function areaUi() {
     if (p && p.done < p.total) { $('#areaDlText').textContent = `Downloading ${p.done + 1} of ${p.total} sheets${p.failed ? ` · ${p.failed} failed` : ''}. About ${Math.round(5 + (AR.data?.mbPerSheet || 10) / 2)} s each. You can keep looking around.`; $('#areaDlBar').style.width = (p.done / p.total * 100) + '%'; }
   }
   // Saved areas
-  $('#pinTog').hidden = !AR.pin && !(S.d3 && G3.region()?.pin); $('#pinShow').checked = S.pin;
-  $('#savedH').hidden = !areas.length; $('#landHint').hidden = !areas.length; $('#gridTog').hidden = !areas.length && !AR.pin; $('#grid').checked = S.grid;
+  $('#pinShow').checked = S.pin;
+  $('#savedH').hidden = !areas.length; $('#landHint').hidden = !areas.length;  $('#grid').checked = S.grid;
   if (!$('#areaList .ren')) $('#areaList').innerHTML = areas.map(a => {
     const p = areaProg.get(a.id), squares = a.cells.filter(c => c.n).length;
     const st = p && p.done < p.total ? `downloading ${p.done} of ${p.total}` : a.stored >= a.total ? 'all stored' : `${a.stored} of ${a.total} sheets stored`;
@@ -1262,6 +1318,10 @@ $('#search').addEventListener('submit', e => {
 });
 function goTo(r) {
   V.mx = lonToX(r.lon); V.my = latToY(r.lat);
+  showTab('area');
+  // A new place starts clean: no pin and no squares until you drop one.
+  if (AR.pin) { AR.pin = null; AR.data = null; AR.id = null; AR.name = ''; AR.seq++; invalidateBoxes(); }
+  AR.pinning = false; cvOver.classList.remove('pin');
   if (r.coord) {
     // Coordinates: zoom close, mark the spot, and let the title follow the place name there.
     V.z = Math.max(V.z, 16); marker = { mx: V.mx, my: V.my }; titleLock = null;
@@ -1317,7 +1377,7 @@ function ui() {
   $('#modeHint').textContent = HINTS[p.mode];
   document.querySelectorAll('[data-for]').forEach(el => el.classList.toggle('off', !el.dataset.for.split(' ').includes(p.mode)));
   document.querySelectorAll('#lights button').forEach(b => b.setAttribute('aria-pressed', S.light === b.dataset.l));
-  $('#lightHint').textContent = S.light === 'custom' ? 'Or set the light yourself below. Light from the north-west (the default) reads best seen from above.'
+  $('#lightHint').textContent = S.light === 'custom' ? 'Pick a time of day (click again to unselect), or set the light yourself below. Light from the north-west (the default) reads best seen from above.'
     : `${S.light[0].toUpperCase() + S.light.slice(1)} sun from ${S.az}°, ${S.alt}° high${S.mode === 'hs' ? ', in its colours' : ''}. Seen from above, light from the south can make hollows look like bumps; in 3D it looks natural.`;
   $('#opPos').setAttribute('aria-pressed', S.opn === 'pos'); $('#opNeg').setAttribute('aria-pressed', S.opn === 'neg'); $('#hrO').textContent = S.hr + ' m';
   $('#azO').textContent = S.az + '°'; $('#altO').textContent = S.alt + '°'; $('#exO').textContent = S.ex + '×'; $('#rO').textContent = S.r + ' m'; $('#rgO').textContent = '±' + S.rg + ' m';
@@ -1332,30 +1392,46 @@ function ui() {
   if (noteMsg) src.push(`<p class="warn">${esc(noteMsg)}</p>`);
   $('#source').innerHTML = src.join('');
   const dl = $('#dl'); dl.hidden = !viewTotal;
-  if (viewTotal) { $('#dlText').textContent = `Loading the 2 m terrain for this view: ${viewDone} of ${viewTotal} sheets. Each place is stored after its first visit.`; $('#dlBar').style.width = (viewDone / viewTotal * 100) + '%'; }
-  areaUi();
+  if (viewTotal) { $('#dlText').textContent = `Loading the 2 m terrain: ${viewDone} of ${viewTotal} sheets. Stored after this, so you can move around meanwhile.`; $('#dlBar').style.width = (viewDone / viewTotal * 100) + '%'; }
+  areaUi(); q2Ui();
   const lbl = p.mode === 'chm' ? 'Canopy height' : p.right ? 'Swipe: bare earth | with trees' : p.main === 'g' ? 'Global terrain ≈30 m' : p.main === 'dsm' ? 'With trees' : 'Bare earth';
   $('#badge').innerHTML = `<b>${esc(lbl)}</b> · ${esc(document.querySelector(`#modes [data-m=${p.mode}]`).textContent)}${S.d3 ? ' · 3D' : ''}`;
   const attr = [CFG.bases[S.base]?.attr, S.labels && S.base !== 'map' ? CFG.labels.attr : null, detailUsable() ? detail.attribution : null, CFG.global.attribution].filter(Boolean);
   $('#labels').checked = S.labels;
   $('#attrib').textContent = attr.join(' · ');
-  $('#gl').hidden = !S.d3; $('#gl2').hidden = !S.d3; for (const c of [cvBase, cvRelief, cvOver]) c.hidden = S.d3; $('#read').hidden = S.d3; $('#scale').hidden = S.d3;
+  northUi(); $('#gl').hidden = !S.d3; $('#gl2').hidden = !S.d3; for (const c of [cvBase, cvRelief, cvOver]) c.hidden = S.d3; $('#read').hidden = S.d3; $('#scale').hidden = S.d3;
 }
 
 const after = () => { ui(); if (S.d3) G3.rebuild(true); else draw(); };
 const setSurf = v => { if (S.mode === 'chm') S.mode = 'hs'; S.surf = v; after(); };
 $('#vDTM').onclick = () => setSurf('dtm'); $('#vDSM').onclick = () => setSurf('dsm'); $('#vSW').onclick = () => setSurf('sw');
 $('#d2').onclick = () => { if (!S.d3) return; S.d3 = false; ui(); draw(); };
-$('#d3').onclick = async () => { if (S.d3) return; if (S.surf === 'sw') S.surf = 'dtm'; S.d3 = true; ui(); if (!(await G3.enter())) { S.d3 = false; ui(); draw(); } };
+$('#d3').onclick = async () => { if (S.d3) return; if (S.surf === 'sw') S.surf = 'dtm'; S.d3 = true; ui(); if (!(await G3.enter())) { S.d3 = false; draw(); } ui(); };
 document.querySelectorAll('[data-base]').forEach(b => b.onclick = () => { const was = S.base; S.base = b.dataset.base; if (was === 'none' && S.base !== 'none' && S.op === 1) S.op = 0.6; if (S.base === 'none') S.op = 1; after(); });
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => { S.mode = b.dataset.m; after(); });
-$('#labels').onchange = e => { S.labels = e.target.checked; after(); };
+$('#labels').onchange = e => { S.labels = e.target.checked; S.d3 ? G3.render() : after(); };
 $('#grid').onchange = e => { S.grid = e.target.checked; after(); };
 $('#pinShow').onchange = e => { S.pin = e.target.checked; ui(); S.d3 ? G3.render() : draw(); };
+let ownLight = { az: S.az, alt: S.alt };   // your own light, restored when a time of day is unselected
 document.querySelectorAll('#lights button').forEach(b => b.onclick = () => {
-  const l = LIGHTS[b.dataset.l]; S.light = b.dataset.l; S.az = l.az; S.alt = l.alt;
+  if (S.light === b.dataset.l) { S.light = 'custom'; S.az = ownLight.az; S.alt = ownLight.alt; }
+  else { if (S.light === 'custom') ownLight = { az: S.az, alt: S.alt }; const l = LIGHTS[b.dataset.l]; S.light = b.dataset.l; S.az = l.az; S.alt = l.alt; }
   $('#az').value = S.az; $('#alt').value = S.alt; after();
 });
+/* Settings (gear) */
+function setSettings(open) { $('#settings').hidden = !open; $('#gear').setAttribute('aria-expanded', open); }
+$('#gear').onclick = e => { e.stopPropagation(); setSettings($('#settings').hidden); };
+$('#settings').addEventListener('pointerdown', e => e.stopPropagation());
+document.addEventListener('pointerdown', () => { if (!$('#settings').hidden) setSettings(false); });
+
+/* North arrow: points north in 2D; in 3D it turns with the view, and a click faces north. */
+function northUi() {
+  const a = S.d3 ? G3.yaw() : 0;
+  $('#north svg').style.transform = `rotate(${a}rad)`;
+  $('#north').title = S.d3 ? 'North · click to face north' : 'North';
+}
+$('#north').onclick = () => { if (S.d3) G3.faceNorth(); };
+
 /* Tabs */
 function showTab(t) {
   document.querySelectorAll('.tabs [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
@@ -1392,6 +1468,7 @@ $('#areaList').onclick = async e => {
     return refreshAreas();
   }
   openArea(a);
+  if (a.total && a.stored >= a.total) showTab('view');
   if (b.dataset.a3) setTimeout(() => $('#d3').click(), 400);
 };
 for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op', 'hr']) {
@@ -1402,6 +1479,7 @@ for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op', 'hr']) {
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
   if (e.key === 'Escape' && AR.pinning) { setPinning(false); return; }
+  if (e.key === 'Escape' && !$('#settings').hidden) { setSettings(false); return; }
   if (e.key === 'p' || e.key === 'P') { S.pin = !S.pin; ui(); S.d3 ? G3.render() : draw(); return; }
   if (e.key === 'g' || e.key === 'G') { S.grid = !S.grid; $('#grid').checked = S.grid; after(); return; }
   if (e.key === 't' || e.key === 'T') { const a = surfacesHere(); if (a.includes('dsm') && a.includes('dtm')) setSurf(S.surf === 'dsm' ? 'dtm' : 'dsm'); }
