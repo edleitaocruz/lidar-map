@@ -38,7 +38,7 @@ const resAt = z => WORLD / (256 * 2 ** z);
 const TODAY = Math.floor((Date.now() - Date.UTC(new Date().getUTCFullYear(), 0, 1)) / 864e5) + 1;
 const LOOK = { real: false, doy: TODAY, tm: 15 * 60, surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', dep: 60, base: 'none', op: 1, lab2: true, lab3: false, grid2: true, grid3: false, pin2: true, pin3: true, light: 'custom', tc: '#f0e9da', bg: '#101311' };
 const saved = k => { try { return localStorage.getItem(k); } catch { return null; } };
-const S = { ...LOOK, q2: saved('lidar-2m') === '1', d3: false, swX: 0.5, tc: saved('lidar-tc') || LOOK.tc, bg: saved('lidar-bg') || LOOK.bg };
+const S = { ...LOOK, geo: saved('lidar-geo') !== '0', q2: saved('lidar-2m') === '1', d3: false, swX: 0.5, tc: saved('lidar-tc') || LOOK.tc, bg: saved('lidar-bg') || LOOK.bg };
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) || 0);
 const MORE = ['slope', 'lrm', 'svf', 'rrim'];   // styles behind "More styles"
 let moreOpen = MORE.includes(S.mode);
@@ -617,7 +617,68 @@ function drawBase(ctx, cw, ch, wx0, wy0, ws) {
 const LBL_Z = 11, lblTiles = new Map(), lblQueue = [];   // name squares of about 20 km
 let lblErr = '';
 let lblBusy = 0;
-const PLACE_RANK = { city: [0, 9, 17], town: [1, 10, 15.5], village: [2, 12, 14], suburb: [3, 13, 13], hamlet: [4, 13.5, 13], neighbourhood: [5, 14.5, 12.5], locality: [6, 14.5, 12.5], isolated_dwelling: [7, 15, 12], peak: [5, 13, 12.5], archaeological_site: [4, 13, 12.5], ruins: [6, 14, 12] };
+const PLACE_RANK = { city: [0, 9, 17], town: [1, 10, 15.5], village: [2, 12, 14], suburb: [3, 13, 13], hamlet: [4, 13.5, 13], neighbourhood: [5, 14.5, 12.5], locality: [6, 14.5, 12.5], isolated_dwelling: [7, 15, 12], peak: [5, 13, 12.5], archaeological_site: [4, 13, 12.5], ruins: [6, 14, 12],
+  // Official geosites show early; geological features volunteers mapped in OpenStreetMap only close up.
+  geosite: [2, 10.5, 13], 'geodiversity site': [3, 12, 12.5],
+  cave_entrance: [6, 14, 11.5], geological: [6, 14, 11.5], rock: [7, 14.5, 11.5], stone: [7, 14.5, 11.5], arch: [6, 14, 11.5], cliff: [7, 14.5, 11.5],
+  gorge: [6, 13.5, 11.5], sinkhole: [7, 14.5, 11.5], volcano: [5, 13, 12], dune: [7, 14.5, 11.5], waterfall: [6, 14, 11.5] };
+const GEO_OSM = new Set(['cave_entrance', 'geological', 'rock', 'stone', 'arch', 'cliff', 'gorge', 'sinkhole', 'volcano', 'dune', 'waterfall']);
+const isGeo = p => p.src || GEO_OSM.has(p.kind);   // a geosite (official, with src) or a geological feature from OpenStreetMap
+
+/* ---------- geosites: the official inventories (LNEG mainland, Madeira, Azores), gathered by /api/geosites ---------- */
+const GEO = { items: [], st: 'idle', credits: {}, err: '', hits: [] };
+function geoLoad() {
+  if (GEO.st !== 'idle') return;
+  GEO.st = 'loading';
+  fetch('/api/geosites', { signal: AbortSignal.timeout(300000) })
+    .then(r => r.json())
+    .then(j => {
+      GEO.items = (j.items || []).map(it => ({ ...it, kind: it.kind || 'geosite', mx: lonToX(it.lon), my: latToY(it.lat),
+        ring: it.area && it.area.map(r => r.map(([lo, la]) => [lonToX(lo), latToY(la)])) }));
+      GEO.credits = j.credits || {}; GEO.st = 'ok';
+      const bad = Object.entries(j.status || {}).filter(([, v]) => /failed/.test(v));
+      GEO.err = bad.length ? `Some geosites could not load: ${bad.map(([k, v]) => `${{ lneg: 'mainland', madeira: 'Madeira', azores: 'Azores' }[k] || k} (${v.replace(/^failed: /, '')})`).join('; ')}.` : '';
+      geoUi(); ui(); draw();
+    })
+    .catch(e => { GEO.st = 'error'; GEO.err = `Geosites could not load (${e.message}). Trying again in a minute.`; geoUi(); setTimeout(() => { GEO.st = 'idle'; draw(); }, 60000); });
+}
+function geoUi() { const el = $('#geoStat'); if (!el) return; el.hidden = !GEO.err && GEO.st !== 'loading'; el.textContent = GEO.st === 'loading' ? 'Loading the geosite lists (once; kept for a month)…' : GEO.err; }
+/** Official geosites inside a Mercator box. */
+const geoIn = (x0, y0, x1, y1) => (S.geo ? (geoLoad(), GEO.items.filter(g => g.mx >= x0 && g.mx <= x1 && g.my >= y0 && g.my <= y1)) : []);
+/** Credits of the geosite sources in view (on the 2D map, or around the 3D area). */
+function geoCredits() {
+  const r = res(), m = 2000, b = S.d3 && G3.region?.() ? null : [V.mx - W / 2 * r - m, V.my - H / 2 * r - m, V.mx + W / 2 * r + m, V.my + H / 2 * r + m];
+  const srcs = new Set((b ? GEO.items.filter(g => g.mx >= b[0] && g.mx <= b[2] && g.my >= b[1] && g.my <= b[3]) : GEO.items.filter(g => Math.hypot(g.mx - V.mx, g.my - V.my) < 2e4)).map(g => g.src));
+  return [...srcs].map(s => GEO.credits[s]).filter(Boolean);
+}
+/** Outlines of the geosites in view (2D map), drawn faintly under the names. */
+function drawGeoAreas(ctx) {
+  if (!S.geo || V.z < 12.5) return;
+  const r = res(), x0 = V.mx - W / 2 * r, x1 = V.mx + W / 2 * r, y0 = V.my - H / 2 * r, y1 = V.my + H / 2 * r;
+  ctx.save(); ctx.lineWidth = 1.6; ctx.setLineDash([5, 4]); ctx.strokeStyle = 'rgba(123,31,162,0.9)'; ctx.fillStyle = 'rgba(123,31,162,0.08)';
+  for (const g of GEO.items) {
+    if (!g.ring) continue;
+    let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+    for (const rg of g.ring) for (const [x, y] of rg) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
+    if (bx1 < x0 || bx0 > x1 || by1 < y0 || by0 > y1) continue;
+    ctx.beginPath();
+    for (const rg of g.ring) rg.forEach(([x, y], i) => { const [sx, sy] = toScr(x, y); i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); });
+    ctx.fill('evenodd'); ctx.stroke();
+  }
+  ctx.restore();
+}
+/** The details card of a geosite (click its name on the map). */
+const GEO_SRC = { lneg: 'LNEG · Geo-Sítios inventory', madeira: 'Região Autónoma da Madeira (DRAAC)', azores: 'Geoparque Açores (UNESCO Global Geopark)' };
+function geoCard(g) {
+  const el = $('#geoCard'); if (!g) { el.hidden = true; return; }
+  const kind = g.kind === 'geodiversity site' ? 'Geodiversity site' : 'Geosite';
+  const where = [g.muni, g.island, g.dist].filter(Boolean).join(', ');
+  el.innerHTML = `<button class="icon" id="geoClose" aria-label="Close">${ico('x')}</button>
+    <small class="gk">${esc(kind)}${g.code ? ` · ${esc(g.code)}` : ''}</small><b>${esc(g.name)}</b>
+    ${g.rel ? `<p>Relevance: ${esc(String(g.rel).toLowerCase())}</p>` : ''}${where ? `<p>${esc(where)}</p>` : ''}
+    <p class="muted">${esc(GEO_SRC[g.src] || g.src)}</p>${g.link ? `<a href="${esc(g.link)}" target="_blank" rel="noopener">Open its record ${ico('arrow-right')}</a>` : ''}`;
+  el.hidden = false; $('#geoClose').onclick = () => geoCard(null);
+}
 function lblFetchNext() {
   if (lblBusy >= 2 || !lblQueue.length) return;          // two at a time
   const key = lblQueue.shift(), t = lblTiles.get(key); if (!t || t.st !== 'queued') return lblFetchNext();
@@ -647,17 +708,23 @@ function labelItems(x0, y0, x1, y1, z) {
     if (t.st === 'ok') items.push(...t.items);
   }
   lblFetchNext();
-  return items.filter(p => PLACE_RANK[p.kind] && z >= PLACE_RANK[p.kind][1]).sort((a, b) => PLACE_RANK[a.kind][0] - PLACE_RANK[b.kind][0]);
+  items.push(...geoIn(x0, y0, x1, y1));
+  return items.filter(p => PLACE_RANK[p.kind] && z >= PLACE_RANK[p.kind][1] && (isGeo(p) ? S.geo : S.labels)).sort((a, b) => PLACE_RANK[a.kind][0] - PLACE_RANK[b.kind][0]);
 }
 /** One place name at screen x, y (font size fixed on screen), skipped if it would overlap one already drawn. */
 function drawLabel(ctx, p, x, y, scale, boxes) {
-  const [, , size] = PLACE_RANK[p.kind], fs = size * scale, special = p.kind === 'peak' || p.kind === 'archaeological_site' || p.kind === 'ruins';
+  const [, , size] = PLACE_RANK[p.kind], fs = size * scale, geo = isGeo(p), special = geo || p.kind === 'peak' || p.kind === 'archaeological_site' || p.kind === 'ruins';
   const label = p.kind === 'peak' && p.ele ? `${p.name} ${Math.round(p.ele)} m` : p.name;
-  ctx.font = `${p.kind === 'city' || p.kind === 'town' || p.kind === 'village' ? 700 : 600} ${fs}px Roboto, system-ui, sans-serif`;
+  ctx.font = `${p.kind === 'city' || p.kind === 'town' || p.kind === 'village' || p.src ? 700 : 600} ${p.src ? '' : geo ? 'italic ' : ''}${fs}px Roboto, system-ui, sans-serif`.replace('600 italic', 'italic 600');
   const w = ctx.measureText(label).width, ly = special ? y - fs * 0.9 : y, box = [x - w / 2 - 3, ly - fs * 0.6, x + w / 2 + 3, ly + fs * 0.6];
-  if (boxes.some(b => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) return;
+  if (boxes.some(b => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) return false;
   boxes.push(box);
-  if (special) {
+  if (geo) {
+    // A diamond: filled for an official geosite, hollow for a feature from OpenStreetMap.
+    const d = (p.src ? 4.6 : 3.8) * scale;
+    ctx.beginPath(); ctx.moveTo(x, y - d); ctx.lineTo(x + d, y); ctx.lineTo(x, y + d); ctx.lineTo(x - d, y); ctx.closePath();
+    ctx.lineWidth = 1.6 * scale; ctx.strokeStyle = '#7b1fa2'; ctx.fillStyle = p.src ? '#7b1fa2' : 'rgba(250,248,242,0.9)'; ctx.fill(); ctx.stroke();
+  } else if (special) {
     ctx.fillStyle = p.kind === 'peak' ? '#3a2f22' : '#7a2e12';
     ctx.beginPath();
     if (p.kind === 'peak') { ctx.moveTo(x, y - 4 * scale); ctx.lineTo(x + 4 * scale, y + 3 * scale); ctx.lineTo(x - 4 * scale, y + 3 * scale); }
@@ -665,7 +732,8 @@ function drawLabel(ctx, p, x, y, scale, boxes) {
     ctx.fill();
   }
   ctx.lineWidth = 3.5 * scale; ctx.strokeStyle = 'rgba(250,248,242,0.92)'; ctx.strokeText(label, x, ly);
-  ctx.fillStyle = p.kind === 'archaeological_site' || p.kind === 'ruins' ? '#7a2e12' : '#1d211e'; ctx.fillText(label, x, ly);
+  ctx.fillStyle = geo ? (p.src ? '#6a1b9a' : '#4a2a5a') : p.kind === 'archaeological_site' || p.kind === 'ruins' ? '#7a2e12' : '#1d211e'; ctx.fillText(label, x, ly);
+  return box;
 }
 function drawLabels(ctx, cw, ch, wx0, wy0, ws, scale, boxes = []) {
   const z = Math.log2(WORLD / (256 * ws * scale));
@@ -673,7 +741,8 @@ function drawLabels(ctx, cw, ch, wx0, wy0, ws, scale, boxes = []) {
   for (const p of labelItems(wx0, wy0 - ch * ws, wx0 + cw * ws, wy0, z)) {
     const x = (p.mx - wx0) / ws, y = (wy0 - p.my) / ws;
     if (x < -50 || y < -20 || x > cw + 50 || y > ch + 20) continue;
-    drawLabel(ctx, p, x, y, scale, boxes);
+    const box = drawLabel(ctx, p, x, y, scale, boxes);
+    if (box && p.src && scale === 1) GEO.hits.push({ box: [Math.min(box[0], x - 7), Math.min(box[1], y - 7), Math.max(box[2], x + 7), Math.max(box[3], y + 7)], p });
   }
   ctx.restore();
 }
@@ -719,7 +788,9 @@ function paintOver() {
   // Squares and pin first; place names then avoid the pin and its name.
   const taken = drawAreas(cOver);
   if (MEAS.pts.length) { const [a, b] = MEAS.pts; drawMeasure(cOver, [toScr(a[0], a[1]), ...(b ? [toScr(b[0], b[1])] : [])], b ? measText() : '', taken); }
-  if (S.labels && S.base !== 'map') { const r = res(); drawLabels(cOver, W, H, V.mx - W / 2 * r, V.my + H / 2 * r, r, 1, taken); }
+  GEO.hits = [];
+  if (S.base !== 'map') drawGeoAreas(cOver);
+  if ((S.labels || S.geo) && S.base !== 'map') { const r = res(); drawLabels(cOver, W, H, V.mx - W / 2 * r, V.my + H / 2 * r, r, 1, taken); }
   const p = plan();
   if (p.right) {
     const x = S.swX * W;
@@ -894,7 +965,7 @@ const G3 = (() => {
       for (let k = 0; k <= n; k++) { const t = n ? k / n : 0, q = ground(a[0] + ((b || a)[0] - a[0]) * t, a[1] + ((b || a)[1] - a[1]) * t, reg.size * 0.0015); if (q) P.push(q); }
       drawMeasure(x2, P, b ? measText() : '', boxes);
     }
-    if (S.lab3) {
+    if (S.lab3 || S.geo) {
       // Detail of names follows how close the camera is, as zooming would on a map.
       const zEq = Math.log2(WORLD / (256 * Math.max(reg.ww, reg.wh) / Math.max(cw, ch))) + Math.log2(reg.size * 1.15 / cam.dist);
       const items = labelItems(reg.wx0, reg.wy0 - reg.wh, reg.wx0 + reg.ww, reg.wy0, Math.min(zEq, 18));
@@ -1635,7 +1706,15 @@ function localPlaces(q) {
     const n = fold(p.name); if (!n.includes(f)) continue;
     out.push({ name: p.name, detail: 'near the map view', kind: KIND[p.kind] || p.kind, lat: yToLat(p.my), lon: xToLon(p.mx), bbox: null, region: '', d: Math.hypot(p.mx - cx, p.my - cy) + (n.startsWith(f) ? 0 : 5e4) });
   }
-  return out.sort((a, b) => a.d - b.d).slice(0, 5);
+  out.sort((a, b) => a.d - b.d);
+  // Official geosites are searchable everywhere (the whole list is in memory once loaded).
+  const geo = [];
+  for (const g of GEO.items) {
+    const n = fold(g.name); if (!n.includes(f)) continue;
+    geo.push({ name: g.name, kind: g.kind, detail: [g.muni || g.island, GEO_SRC[g.src]?.split(' ')[0]].filter(Boolean).join(' · '), lat: g.lat, lon: g.lon, bbox: null, region: '', geo: g, d: n.startsWith(f) ? 0 : 1 });
+  }
+  geo.sort((a, b) => a.d - b.d);
+  return [...geo.slice(0, 4), ...out.filter(o => !geo.some(g => fold(g.name) === fold(o.name)))].slice(0, 6);
 }
 /** Results for typed or pasted coordinates (any common format), or null when the text is not coordinates. */
 function coordResults(q) {
@@ -1815,7 +1894,7 @@ function ui() {
   areaUi(); q2Ui(); nextUi();
   const surfName = p.mode === 'chm' ? 'Canopy height' : p.right ? 'Swipe: bare earth | with trees' : p.main === 'g' ? 'Global terrain ≈30 m' : p.main === 'dsm' ? 'With trees' : 'Bare earth';
   $('#badge').innerHTML = `<b>${esc(surfName)}</b>${p.mode === 'chm' ? '' : ` · ${esc(document.querySelector(`#modes [data-m=${p.mode}]`).textContent)}`}${S.d3 ? (G3.ortho() ? ' · top view' : ' · 3D') : ''}`;
-  const attr = [CFG.bases[S.base]?.attr, S.labels && S.base !== 'map' ? CFG.labels.attr : null, detailUsable() ? detail.attribution : null, CFG.global.attribution].filter(Boolean);
+  const attr = [CFG.bases[S.base]?.attr, (S.labels || S.geo) && S.base !== 'map' ? CFG.labels.attr : null, ...(S.geo && S.base !== 'map' ? geoCredits() : []), detailUsable() ? detail.attribution : null, CFG.global.attribution].filter(Boolean);
   $('#labels').checked = S.labels;
   $('#attrib').textContent = attr.join(' · ');
   northUi(); $('#gl').hidden = !S.d3; $('#gl2').hidden = !S.d3; for (const c of [cvBase, cvRelief, cvOver]) c.hidden = S.d3; $('#read').hidden = S.d3; $('#scale').hidden = S.d3;
@@ -1829,6 +1908,8 @@ $('#d3').onclick = async () => { if (S.d3) return; if (S.surf === 'sw') S.surf =
 document.querySelectorAll('[data-base]').forEach(b => b.onclick = () => { const was = S.base; S.base = b.dataset.base; if (was === 'none' && S.base !== 'none' && S.op === 1) S.op = 0.6; if (S.base === 'none') S.op = 1; after(); });
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => { S.mode = b.dataset.m; after(); });
 $('#labels').onchange = e => { S.labels = e.target.checked; S.d3 ? G3.render() : after(); };
+$('#geoOn').checked = S.geo; if (S.geo) geoLoad();
+$('#geoOn').onchange = e => { S.geo = e.target.checked; try { localStorage.setItem('lidar-geo', S.geo ? '1' : '0'); } catch {} if (!S.geo) geoCard(null); geoUi(); S.d3 ? G3.render() : after(); };
 $('#grid').onchange = e => { S.grid = e.target.checked; after(); };
 $('#pinShow').onchange = e => { S.pin = e.target.checked; ui(); S.d3 ? G3.render() : draw(); };
 let ownLight = { az: S.az, alt: S.alt };   // your own light, restored when a time of day is unselected
@@ -1843,7 +1924,7 @@ document.querySelectorAll('#lights button').forEach(b => b.onclick = () => {
   $('#az').value = S.az; $('#alt').value = S.alt; after();
 });
 /* Settings (gear) */
-function setSettings(open) { $('#settings').hidden = !open; $('#gear').setAttribute('aria-expanded', open); if (open) { storageUi(); lblUi(); } }
+function setSettings(open) { $('#settings').hidden = !open; $('#gear').setAttribute('aria-expanded', open); if (open) { storageUi(); lblUi(); geoUi(); } }
 const fmtBytes = b => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : Math.max(0, Math.round(b / 1e3)) + ' kB');
 let sto = null;
 async function storageUi() {
@@ -2290,6 +2371,9 @@ const up2 = e => {
     else if (!last || Math.hypot(last[0] - tap.x, last[1] - tap.y) > 5) { d.pts.push([mx, my]); ui(); draw(); }
   }
   else if (MEAS.on && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') { const [mx, my] = toWld(tap.x, tap.y); measureAdd(mx, my); }
+  else if (!AR.editing && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup' && GEO.hits.length) {
+    const h = GEO.hits.find(({ box: b }) => tap.x >= b[0] && tap.x <= b[2] && tap.y >= b[1] && tap.y <= b[3]); geoCard(h ? h.p : null);
+  }
   else if (AR.editing && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup' && !AR.checking) {
     const [mx, my] = toWld(tap.x, tap.y); fetchArea({ toggle: [+xToLon(mx).toFixed(6), +yToLat(my).toFixed(6)] });
   }

@@ -1,4 +1,4 @@
-// GET /api/labels?x=&y= — place names (villages, hamlets, peaks, archaeological sites) for one zoom-12 tile,
+// GET /api/labels?x=&y= — place names (villages, hamlets, peaks, archaeological sites, geological features) for one zoom-12 tile,
 // fetched from OpenStreetMap's Overpass servers and kept, so each place's names load only once.
 // Busy or failing servers are skipped for the next one; calls are spaced out to stay polite.
 import { json } from '../../lib/http.mjs';
@@ -40,16 +40,18 @@ function hedged(q) {
 export default async req => {
   const p = new URL(req.url).searchParams, x = parseInt(p.get('x'), 10), y = parseInt(p.get('y'), 10), n = 2 ** Z;
   if (!(x >= 0 && x < n && y >= 0 && y < n)) return json({ error: `x and y (zoom ${Z} tile) required` }, 400);
-  const store = await getStoreFor('labels'), key = `z${Z}_${x}_${y}`, hit = await store.getJSON(key);
+  const store = await getStoreFor('labels'), key = `v2_z${Z}_${x}_${y}`, hit = await store.getJSON(key);   // v2: with geological features
   if (hit && Date.now() - hit.t < KEEP_DAYS * 864e5) return json({ items: hit.items, cached: true });
   const lat = k => Math.atan(Math.sinh(Math.PI * (1 - 2 * k / n))) * 180 / Math.PI;
   const b = `${lat(y + 1).toFixed(5)},${(x / n * 360 - 180).toFixed(5)},${lat(y).toFixed(5)},${((x + 1) / n * 360 - 180).toFixed(5)}`;
-  const q = `[out:json][timeout:25];(node["place"~"^(city|town|village|hamlet|suburb|neighbourhood|locality|isolated_dwelling)$"]["name"](${b});node["natural"="peak"]["name"](${b});nwr["historic"~"^(archaeological_site|ruins)$"]["name"](${b}););out center 2000;`;
+  const q = `[out:json][timeout:25];(node["place"~"^(city|town|village|hamlet|suburb|neighbourhood|locality|isolated_dwelling)$"]["name"](${b});node["natural"="peak"]["name"](${b});nwr["historic"~"^(archaeological_site|ruins)$"]["name"](${b});` +
+    // Geology volunteers have mapped: caves, outcrops and fossil sites, named rocks, arches, cliffs, gorges, volcanoes, waterfalls.
+    `node["natural"="cave_entrance"]["name"](${b});nwr["geological"]["name"](${b});nwr["natural"~"^(rock|stone|arch|cliff|gorge|sinkhole|volcano|dune)$"]["name"](${b});node["waterway"="waterfall"]["name"](${b}););out center 2000;`;
   try {
     const j = await hedged(q);
     const items = j.elements.map(el => {
       const tg = el.tags || {}, la = el.lat ?? el.center?.lat, lo = el.lon ?? el.center?.lon;
-      return la == null ? null : { name: tg.name, kind: tg.place || (tg.natural === 'peak' ? 'peak' : tg.historic), lat: la, lon: lo, ele: tg.ele };
+      return la == null ? null : { name: tg.name, kind: tg.place || (tg.natural === 'peak' ? 'peak' : tg.historic || (tg.geological ? 'geological' : tg.waterway === 'waterfall' ? 'waterfall' : tg.natural)), geo: tg.geological, lat: la, lon: lo, ele: tg.ele };
     }).filter(Boolean);
     await store.setJSON(key, { items, t: Date.now() });
     return json({ items });

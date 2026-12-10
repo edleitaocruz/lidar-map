@@ -61,6 +61,19 @@ The Azores have no open detailed elevation yet; their 2024 LiDAR survey can be a
 Place names come through the app's own server (`/api/labels`), which keeps them and falls back to another
 OpenStreetMap Overpass server when one is busy (`OVERPASS_URLS` to change the list).
 
+**Geosites** (Settings → Show on the map → Geosites, on by default) come from the official inventories, gathered by
+`/api/geosites` and kept for 30 days (`/api/geosites?refresh=1` fetches again):
+- mainland: LNEG's Geo-Sítios inventory (LNEG and Universidade do Minho merged), points with name, relevance,
+  municipality and a link to the record, plus each site's outline (`GEOSITES_LNEG`);
+- Madeira and Porto Santo: the regional geosites and geodiversity sites (DRAAC/DROTe WFS, `GEOSITES_MADEIRA`);
+- Azores: the Azores Geopark geosites (regional open-data shapefile, CC BY 4.0, `GEOSITES_AZORES`).
+
+Each source is kept separately, so one being down never hides the others; the first part of each raw answer is
+kept in `data/geosites/raw-<source>` for checking. Geosites show as purple diamonds with dashed outlines close up,
+are searchable by name anywhere, and open a details card when clicked on the 2D map. Geological features mapped in
+OpenStreetMap (caves, outcrops and fossil sites, named rocks, arches, cliffs, gorges, volcanoes, waterfalls) show
+close up as hollow diamonds.
+
 Settings also shows what is stored (bare earth and trees separately) and can delete 50 cm sheets no saved area uses, or all 2 m terrain.
 Removing a saved area offers to delete its downloaded data too (sheets other saved areas use are kept).
 The full-screen button (or F) fills the screen; Esc leaves it.

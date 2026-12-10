@@ -176,6 +176,7 @@
     <button id="measure" aria-label="Measure a distance" aria-pressed="false" title="Measure a distance (M)"><i data-i="ruler" data-s="20"></i></button>
     <button id="fs" aria-label="Full screen" aria-pressed="false" title="Full screen (F)"><i data-i="maximize" data-s="20"></i></button>
   </div>
+  <div class="geocard" id="geoCard" hidden></div>
   <div class="ov read" id="read">Move over the map</div>
   <div class="ov scale" id="scale"><span></span><i></i></div>
   <button class="ov north" id="north" aria-label="North. In 3D, click to face north." title="North"><span class="nwrap"><b>N</b><i data-i="navigation-2" data-s="20"></i></span></button>
@@ -196,6 +197,8 @@
     </div>
     <h3>Show on the map <small id="dimLbl"></small></h3>
     <label class="tog"><input type="checkbox" id="labels" checked> Place names<small>villages, peaks, archaeological sites. Set separately for 2D and 3D.</small></label>
+    <label class="tog"><input type="checkbox" id="geoOn" checked> Geosites<small>the official geosites (LNEG for the mainland, Madeira, the Azores Geopark), with their outlines when you zoom in, plus caves, rocks, cliffs and waterfalls from OpenStreetMap. Click a geosite on the 2D map for its details.</small></label>
+    <p class="hint" id="geoStat" hidden></p>
     <label class="tog" id="pinTog"><input type="checkbox" id="pinShow" checked> The pin<small>press <b>P</b> to switch</small></label>
     <label class="tog" id="gridTog"><input type="checkbox" id="grid" checked> The squares<small>outlines of your areas; press <b>G</b> to switch</small></label>
     <p class="hint warn" id="lblStat" hidden></p>
