@@ -194,6 +194,7 @@ export default {
     // Pieces drawn from a deleted 50 cm sheet have its number after "~"; pieces from 2 m sheets are dropped by area.
     const nums = new Set(units.filter(u => u.coll.endsWith('50cm')).map(u => u.num)), has2m = units.some(u => u.coll.endsWith('2m'));
     const doomed = (await tiles.list('', { sizes: false })).filter(({ key }) => {
+      if (key === 'format') return false;
       const fine = key.includes('~') ? key.split('~')[1].split('.') : [];
       return fine.some(n => nums.has(n)) || (has2m && !fine.length);
     });
@@ -234,12 +235,17 @@ export default {
       if (need && !list.length) return { status: need };
     }
     const fine = list.filter(s => s.c === cF).map(s => s.num).sort();
-    const tiles = await getStoreFor('tiles'), key = `${surf}/${z}/${x}/${y}${fine.length ? '~' + fine.join('.') : ''}`;
+    const tiles = await getStoreFor('tiles'); await tileFormat(tiles);
+    const key = `${surf}/${z}/${x}/${y}${fine.length ? '~' + fine.join('.') : ''}`;
     if (!need && !fineGap) { const hit = await tiles.getBytes(key); if (hit) return { status: 'ok', png: hit }; }
     // Pre-load every block the tile touches (plus a pixel around it, for smooth sheet joins).
+    // Ground size of one tile pixel (PT-TM06 metres). Where it spans several sheet pixels, each tile pixel is the
+    // average of the sheet pixels under it: picking one would alias the survey's fine regular patterns (scan lines,
+    // terrace walls) into long false straight lines when zoomed out, and in the 3D model of bigger areas.
+    const mpp = (rect[2] - rect[0]) / 256;
     const blocks = new Map(), bk = (s, bx, by) => `${s.c}/${s.num}/${bx}_${by}`;
     for (const s of list) {
-      const m = s.m, pad = 2 * m.rx;
+      const m = s.m, pad = Math.max(2 * m.rx, mpp);
       const c0 = Math.max(0, Math.floor((rect[0] - pad - m.x0) / m.rx / BLOCK)), c1 = Math.min(m.nbx - 1, Math.floor((rect[2] + pad - m.x0) / m.rx / BLOCK));
       const r0 = Math.max(0, Math.floor((m.y0 - rect[3] - pad) / m.ry / BLOCK)), r1 = Math.min(m.nby - 1, Math.floor((m.y0 - rect[1] + pad) / m.ry / BLOCK));
       const jobs = [];
@@ -265,7 +271,18 @@ export default {
     for (let py = 0; py < 256; py++) for (let qx = 0; qx < 256; qx++) {
       const [lon, lat] = tileToLonLat(z, x + (qx + 0.5) / 256, y + (py + 0.5) / 256), [E, N] = toPT(lon, lat), f = find(E, N);
       if (!f) { out[py * 256 + qx] = NaN; continue; }
-      const [s, col, row] = f, fx = col - 0.5, fy = row - 0.5, i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j;
+      const [s, col, row] = f, n = Math.min(8, Math.round(mpp / s.m.rx));
+      if (n >= 2) {
+        // Box filter: n × n samples spread over the pixel's footprint.
+        let sum = 0, cnt = 0;
+        for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) {
+          const e = E + ((a + 0.5) / n - 0.5) * mpp, nn = N - ((b + 0.5) / n - 0.5) * mpp;
+          const v = px(s, Math.floor((e - s.m.x0) / s.m.rx), Math.floor((s.m.y0 - nn) / s.m.ry));
+          if (v === v) { sum += v; cnt++; }
+        }
+        out[py * 256 + qx] = cnt ? sum / cnt : NaN; continue;
+      }
+      const fx = col - 0.5, fy = row - 0.5, i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j;
       const a = px(s, i, j), b = px(s, i + 1, j), c2 = px(s, i, j + 1), d = px(s, i + 1, j + 1);
       out[py * 256 + qx] = a === a && b === b && c2 === c2 && d === d ? (a * (1 - u) + b * u) * (1 - v) + (c2 * (1 - u) + d * u) * v : at(s, Math.floor(col), Math.floor(row));
     }
@@ -277,6 +294,17 @@ export default {
 
   diagnose: () => dgt.diagnose(),
 };
+
+/* Map pieces made before pixels were averaged (format 1) are deleted once, so they are made again. */
+let formatDone = null;
+function tileFormat(tiles) {
+  return (formatDone ||= (async () => {
+    if ((await tiles.getJSON('format')) === 2) return;
+    const old = (await tiles.list('', { sizes: false })).filter(({ key }) => key !== 'format');
+    await pool(old, 16, ({ key }) => tiles.del(key));
+    await tiles.setJSON('format', 2);
+  })().catch(() => { formatDone = null; }));
+}
 
 /* ---------- index: which sheets exist where, and which areas were searched ---------- */
 const cellsFor = r => { const out = []; for (let cx = Math.floor(r[0] / CELL); cx <= Math.floor(r[2] / CELL); cx++) for (let cy = Math.floor(r[1] / CELL); cy <= Math.floor(r[3] / CELL); cy++) out.push(`${cx}_${cy}`); return out; };
