@@ -795,10 +795,21 @@ const G3 = (() => {
     const maxT = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE), Math.round(Math.max(W, H) * DPR * 1.5));
     const ws = Math.max(ww, wh) / maxT, tw = Math.max(1, Math.round(ww / ws)), th = Math.max(1, Math.round(wh / ws));
     const cv = document.createElement('canvas'); cv.width = tw; cv.height = th; const cx = cv.getContext('2d');
-    const rel = document.createElement('canvas'); rel.width = tw; rel.height = th; const rx = rel.getContext('2d');
-    const ao = areaOpts(), img = rx.createImageData(tw, th); renderRelief(img.data, tw, th, wx0, wy0, ws, null, ao.levelWs || ws, ao); rx.putImageData(img, 0, 0);
+    // Where the texture is finer than the elevation tiles, the relief is shaded on the tiles' own pixel grid
+    // (exactly on their pixel centres, so nothing is resampled) and then enlarged smoothly onto the texture.
+    // Shading a grid resampled from the tiles shows their pixels as faint regular lines across the model.
+    const ao = areaOpts(), box = [wx0, wy0 - wh, wx0 + ww, wy0];
+    let kk = ao.waitK || clamp(Math.ceil(Math.log2(WORLD / (256 * (ao.levelWs || ws))) - 0.25), 0, 22);
+    kk = detailUsable() ? clamp(kk, detail.minZoom, detailMaxZoom(...box)) : Math.min(kk, CFG.global.maxZoom);
+    const pxs = resAt(kk), coarse = pxs > ws * 1.05;
+    const gx0 = coarse ? Math.floor((wx0 + HALF) / pxs) * pxs - HALF : wx0, gy0 = coarse ? HALF - Math.floor((HALF - wy0) / pxs) * pxs : wy0;
+    const rs = coarse ? pxs : ws, rw = coarse ? Math.ceil((wx0 + ww - gx0) / pxs) + 1 : tw, rh = coarse ? Math.ceil((gy0 - (wy0 - wh)) / pxs) + 1 : th;
+    const rel = document.createElement('canvas'); rel.width = rw; rel.height = rh; const rx = rel.getContext('2d');
+    const img = rx.createImageData(rw, rh); renderRelief(img.data, rw, rh, gx0, gy0, rs, null, coarse ? pxs : (ao.levelWs || ws), ao); rx.putImageData(img, 0, 0);
+    const src = [(wx0 - gx0) / rs, (gy0 - wy0) / rs, ww / rs, wh / rs];
     drawBase(cx, tw, th, wx0, wy0, ws);
-    cx.globalAlpha = S.base === 'none' ? 1 : S.op; cx.drawImage(rel, 0, 0); cx.globalAlpha = 1;
+    cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
+    cx.globalAlpha = S.base === 'none' ? 1 : S.op; cx.drawImage(rel, ...src, 0, 0, tw, th); cx.globalAlpha = 1;
     if (reg.polys && S.grid) {
       // Thin outline of each square on the model, so the 1 km sheets stay readable.
       cx.strokeStyle = 'rgba(79,182,194,0.55)'; cx.lineWidth = Math.max(1, tw / 1600);
