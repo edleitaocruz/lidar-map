@@ -206,6 +206,15 @@ function sampleCubic(m, mx, my) {
   }
   return cr(row[0], row[1], row[2], row[3], v);
 }
+/** Average of n × n bilinear samples over a ws-wide cell centred on mx, my. */
+function sampleBox(m, mx, my, ws, n) {
+  let sum = 0, c = 0;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const v = sampleMosaic(m, mx + ((i + 0.5) / n - 0.5) * ws, my - ((j + 0.5) / n - 0.5) * ws, true);
+    if (v === v) { sum += v; c++; }
+  }
+  return c ? sum / c : NaN;
+}
 function sampleMosaic(m, mx, my, bilinear) {
   const s = 256 * 2 ** m.k / WORLD, gx = (mx + HALF) * s - m.tx0 * 256, gy = (HALF - my) * s - m.ty0 * 256;
   const W2 = m.nx * 256, H2 = m.ny * 256;
@@ -264,12 +273,15 @@ function buildGrid(surf, ow, oh, wx0, wy0, ws, opt = {}) {
   }
   const out = new Float32Array(ow * oh);
   const bilG = ws < resAt(kG) * 0.9, bilD = d && ws < resAt(d.k) * 0.9;
+  // smooth: where a grid cell spans several tile pixels, average them (the 3D mesh of a big area). Picking one
+  // pixel per cell makes stair steps on slopes, which stretch the relief on the model into stripes and grids.
+  const boxN = opt.smooth && d && !bilD ? Math.min(5, Math.ceil(ws / resAt(d.k))) : 1;
   if (opt.detailOnly && !d) return new Float32Array(ow * oh).fill(NaN);
   for (let py = 0; py < oh; py++) {
     const my = wy0 - (py + 0.5) * ws;
     for (let px = 0; px < ow; px++) {
       const mx = wx0 + (px + 0.5) * ws;
-      let v = d ? (bilD && opt.cubic ? sampleCubic(d, mx, my) : sampleMosaic(d, mx, my, bilD)) : NaN;
+      let v = d ? (bilD && opt.cubic ? sampleCubic(d, mx, my) : boxN > 1 ? sampleBox(d, mx, my, ws, boxN) : sampleMosaic(d, mx, my, bilD || !!opt.smooth)) : NaN;
       if (v !== v && g) v = sampleMosaic(g, mx, my, bilG);
       out[py * ow + px] = v;
     }
@@ -783,7 +795,7 @@ const G3 = (() => {
     const { wx0, wy0, ww, wh } = reg, lat = yToLat(wy0 - wh / 2), gs = Math.cos(lat * D2R);
     const ex = S.ex;
     const step = Math.max(ww, wh) / (reg.polys && !BUDGET.phone ? 1279 : 899), nx = Math.max(2, Math.round(ww / step) + 1), ny = Math.max(2, Math.round(wh / step) + 1);
-    const z = buildGrid(meshSurface(), nx, ny, wx0 - step / 2, wy0 + step / 2, step, areaOpts());
+    const z = buildGrid(meshSurface(), nx, ny, wx0 - step / 2, wy0 + step / 2, step, { ...areaOpts(), smooth: true });
     // For an area, only the ground inside its squares is kept: the model is cut to the area's shape.
     const keep = new Uint8Array(nx * ny).fill(1);
     if (reg.polys) for (let j = 0, q = 0; j < ny; j++) for (let i = 0; i < nx; i++, q++) keep[q] = inPolys(reg.polys, wx0 + i * step, wy0 - j * step) && z[q] === z[q] ? 1 : 0;
@@ -819,7 +831,7 @@ const G3 = (() => {
     // Three cases, so the shading never shows the tiles' pixel grid:
     //  - texture about as fine as the tiles: shade exactly on the tiles' pixel centres, then resize a little;
     //  - texture much finer: shade at the texture's size from a smooth (bicubic) surface between tile pixels;
-    //  - texture coarser: shade at the texture's size.
+    //  - texture coarser: shade at the texture's size from the tiles averaged over each texel.
     const ao = areaOpts(), box = [wx0, wy0 - wh, wx0 + ww, wy0];
     let kk = ao.waitK || clamp(Math.ceil(Math.log2(WORLD / (256 * (ao.levelWs || ws))) - 0.25), 0, 22);
     kk = detailUsable() ? clamp(kk, detail.minZoom, detailMaxZoom(...box)) : Math.min(kk, CFG.global.maxZoom);
@@ -827,7 +839,7 @@ const G3 = (() => {
     const gx0 = coarse ? Math.floor((wx0 + HALF) / pxs) * pxs - HALF : wx0, gy0 = coarse ? HALF - Math.floor((HALF - wy0) / pxs) * pxs : wy0;
     const rs = coarse ? pxs : ws, rw = coarse ? Math.ceil((wx0 + ww - gx0) / pxs) + 1 : tw, rh = coarse ? Math.ceil((gy0 - (wy0 - wh)) / pxs) + 1 : th;
     const rel = document.createElement('canvas'); rel.width = rw; rel.height = rh; const rx = rel.getContext('2d');
-    const img = rx.createImageData(rw, rh); renderRelief(img.data, rw, rh, gx0, gy0, rs, null, coarse ? pxs : (ao.levelWs || ws), { ...ao, cubic: true }); rx.putImageData(img, 0, 0);
+    const img = rx.createImageData(rw, rh); renderRelief(img.data, rw, rh, gx0, gy0, rs, null, coarse ? pxs : (ao.levelWs || ws), { ...ao, cubic: true, smooth: !coarse }); rx.putImageData(img, 0, 0);
     const src = [(wx0 - gx0) / rs, (gy0 - wy0) / rs, ww / rs, wh / rs];
     drawBase(cx, tw, th, wx0, wy0, ws);
     cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
