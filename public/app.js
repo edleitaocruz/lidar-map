@@ -1571,7 +1571,11 @@ function nextUi() {
   else if (AR.editing) t = 'Tap squares on the map to add or remove them, then <b>Done</b>.';
   else if (AR.making && !AR.pin) t = 'New area, step 1: drop a pin or draw a shape.';
   else if (AR.making && AR.pin && !(AR.id && areaProg.get(AR.id)?.done < areaProg.get(AR.id)?.total)) {
-    const sm = areaSummary(); t = sm ? `Step 2: ${sm.cells} square${sm.cells === 1 ? '' : 's'}${sm.todo.length ? `, about ${mbText(sm.mb)} to download` : ''}. Adjust, then press <b>${esc($('#areaLoad').textContent)}</b>.` : 'Step 2: checking what DGT has here…';
+    const sm = areaSummary(), btn = $('#areaLoad');
+    t = !sm ? 'Step 2: checking what DGT has here…'
+      : btn.disabled && sm.withData && !sm.busy ? `Step 2: these ${sm.cells} square${sm.cells === 1 ? ' is' : 's are'} already loaded. Add squares (+, Edit squares${AR.trees ? '' : ', or Include trees'}) to load more, or <b>Cancel</b>.`
+      : btn.disabled && !sm.withData ? 'Step 2: DGT has no 50 cm data in these squares. Move the pin or choose other squares.'
+      : `Step 2: ${sm.cells} square${sm.cells === 1 ? '' : 's'}${sm.todo.length ? `, about ${mbText(sm.mb)} to download` : ''}. Adjust, then press <b>${esc(btn.textContent)}</b>.`;
   }
   else if (loadingArea) t = `Loading “${esc(loadingArea.name)}”: ${loadingArea.done} of ${loadingArea.total} sheets done. You can keep looking around.`;
   else if (viewTotal) t = `Loading 2 m terrain: ${viewDone} of ${viewTotal} sheets.`;
