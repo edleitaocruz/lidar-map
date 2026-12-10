@@ -176,10 +176,17 @@ function mosaic(src, surf, k, x0m, y0m, x1m, y1m, request, maxZoom, minZoom = 0)
     for (let up = 1; up <= Math.min(6, k - minZoom); up++) {
       const pk = k - up, ptx = tx >> up, pty = ty >> up, p = tiles.get(tkey(src, surf, pk, ptx, pty));
       if (!p || p.st !== 'ok') continue;
-      const sc = 256 >> up, sx = (tx - (ptx << up)) * sc, sy = (ty - (pty << up)) * sc;
+      // Enlarged smoothly (bilinear): copying each parent pixel into a block would print the parent's pixel grid
+      // on the relief as lines and squares until the sharp tile arrives.
+      const sc = 256 >> up, sx = (tx - (ptx << up)) * sc, sy = (ty - (pty << up)) * sc, f = 1 << up;
+      const P = (r, c) => p.z[clamp(r, 0, 255) * 256 + clamp(c, 0, 255)];
       for (let r = 0; r < 256; r++) {
-        const pr = sy + Math.floor(r / (1 << up)), o = (oy + r) * stride + ox;
-        for (let c = 0; c < 256; c++) data[o + c] = p.z[pr * 256 + sx + Math.floor(c / (1 << up))];
+        const fy = sy + (r + 0.5) / f - 0.5, r0 = Math.floor(fy), v = fy - r0, o = (oy + r) * stride + ox;
+        for (let c = 0; c < 256; c++) {
+          const fx = sx + (c + 0.5) / f - 0.5, c0 = Math.floor(fx), u = fx - c0;
+          const a = P(r0, c0), b = P(r0, c0 + 1), cc = P(r0 + 1, c0), d = P(r0 + 1, c0 + 1);
+          data[o + c] = a === a && b === b && cc === cc && d === d ? (a * (1 - u) + b * u) * (1 - v) + (cc * (1 - u) + d * u) * v : P(Math.floor(sy + r / f), Math.floor(sx + c / f));
+        }
       }
       break;
     }
@@ -187,6 +194,18 @@ function mosaic(src, surf, k, x0m, y0m, x1m, y1m, request, maxZoom, minZoom = 0)
   return { k, tx0, ty0, nx, ny, stride, data, complete };
 }
 
+const cr = (p0, p1, p2, p3, t) => p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
+/** Catmull-Rom (bicubic) sample: smooth slopes between tile pixels, so shading an enlarged grid shows no pixel seams. */
+function sampleCubic(m, mx, my) {
+  const s = 256 * 2 ** m.k / WORLD, gx = (mx + HALF) * s - m.tx0 * 256 - 0.5, gy = (HALF - my) * s - m.ty0 * 256 - 0.5;
+  const W2 = m.nx * 256, H2 = m.ny * 256, ix = Math.floor(gx), iy = Math.floor(gy), u = gx - ix, v = gy - iy, row = [0, 0, 0, 0];
+  for (let j = -1; j <= 2; j++) {
+    const y = clamp(iy + j, 0, H2 - 1) * m.stride, q = [-1, 0, 1, 2].map(i => m.data[y + clamp(ix + i, 0, W2 - 1)]);
+    if (q.some(x => x !== x)) return sampleMosaic(m, mx, my, true);
+    row[j + 1] = cr(q[0], q[1], q[2], q[3], u);
+  }
+  return cr(row[0], row[1], row[2], row[3], v);
+}
 function sampleMosaic(m, mx, my, bilinear) {
   const s = 256 * 2 ** m.k / WORLD, gx = (mx + HALF) * s - m.tx0 * 256, gy = (HALF - my) * s - m.ty0 * 256;
   const W2 = m.nx * 256, H2 = m.ny * 256;
@@ -250,7 +269,7 @@ function buildGrid(surf, ow, oh, wx0, wy0, ws, opt = {}) {
     const my = wy0 - (py + 0.5) * ws;
     for (let px = 0; px < ow; px++) {
       const mx = wx0 + (px + 0.5) * ws;
-      let v = d ? sampleMosaic(d, mx, my, bilD) : NaN;
+      let v = d ? (bilD && opt.cubic ? sampleCubic(d, mx, my) : sampleMosaic(d, mx, my, bilD)) : NaN;
       if (v !== v && g) v = sampleMosaic(g, mx, my, bilG);
       out[py * ow + px] = v;
     }
@@ -675,7 +694,9 @@ const G3 = (() => {
   function areaOpts() {
     if (!reg) return {};
     if (reg.polys) {
-      const k = Math.max(reg.ww, reg.wh) / (WORLD / 2 ** 16) <= 16 ? 16 : 15;
+      // The sharpest level (down to 15) whose tiles over the area fit in the browser's tile memory.
+      const cap = BUDGET.phone ? 90 : 160, cnt = k => (Math.ceil(reg.ww / (WORLD / 2 ** k)) + 1) * (Math.ceil(reg.wh / (WORLD / 2 ** k)) + 1);
+      let k = Math.min(18, detail ? detail.maxZoom : 18); while (k > 15 && cnt(k) > cap) k--;
       return { minDetail: k, detailOnly: true, levelWs: resAt(k), waitK: k };
     }
     // A window: the sharpest tile level at which the whole view needs at most ~160 tiles, so they all fit in
@@ -795,17 +816,18 @@ const G3 = (() => {
     const maxT = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE), Math.round(Math.max(W, H) * DPR * 1.5));
     const ws = Math.max(ww, wh) / maxT, tw = Math.max(1, Math.round(ww / ws)), th = Math.max(1, Math.round(wh / ws));
     const cv = document.createElement('canvas'); cv.width = tw; cv.height = th; const cx = cv.getContext('2d');
-    // Where the texture is finer than the elevation tiles, the relief is shaded on the tiles' own pixel grid
-    // (exactly on their pixel centres, so nothing is resampled) and then enlarged smoothly onto the texture.
-    // Shading a grid resampled from the tiles shows their pixels as faint regular lines across the model.
+    // Three cases, so the shading never shows the tiles' pixel grid:
+    //  - texture about as fine as the tiles: shade exactly on the tiles' pixel centres, then resize a little;
+    //  - texture much finer: shade at the texture's size from a smooth (bicubic) surface between tile pixels;
+    //  - texture coarser: shade at the texture's size.
     const ao = areaOpts(), box = [wx0, wy0 - wh, wx0 + ww, wy0];
     let kk = ao.waitK || clamp(Math.ceil(Math.log2(WORLD / (256 * (ao.levelWs || ws))) - 0.25), 0, 22);
     kk = detailUsable() ? clamp(kk, detail.minZoom, detailMaxZoom(...box)) : Math.min(kk, CFG.global.maxZoom);
-    const pxs = resAt(kk), coarse = pxs > ws * 1.05;
+    const pxs = resAt(kk), coarse = ws >= pxs * 0.7 && ws <= pxs * 1.05;
     const gx0 = coarse ? Math.floor((wx0 + HALF) / pxs) * pxs - HALF : wx0, gy0 = coarse ? HALF - Math.floor((HALF - wy0) / pxs) * pxs : wy0;
     const rs = coarse ? pxs : ws, rw = coarse ? Math.ceil((wx0 + ww - gx0) / pxs) + 1 : tw, rh = coarse ? Math.ceil((gy0 - (wy0 - wh)) / pxs) + 1 : th;
     const rel = document.createElement('canvas'); rel.width = rw; rel.height = rh; const rx = rel.getContext('2d');
-    const img = rx.createImageData(rw, rh); renderRelief(img.data, rw, rh, gx0, gy0, rs, null, coarse ? pxs : (ao.levelWs || ws), ao); rx.putImageData(img, 0, 0);
+    const img = rx.createImageData(rw, rh); renderRelief(img.data, rw, rh, gx0, gy0, rs, null, coarse ? pxs : (ao.levelWs || ws), { ...ao, cubic: true }); rx.putImageData(img, 0, 0);
     const src = [(wx0 - gx0) / rs, (gy0 - wy0) / rs, ww / rs, wh / rs];
     drawBase(cx, tw, th, wx0, wy0, ws);
     cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
