@@ -1393,7 +1393,7 @@ async function updateTitle() {
   }
   if (name) setTitle(name);
 }
-function setTitle(t) { $('#title').textContent = t; document.title = `${t} · LIDAR map`; }
+function setTitle(t) { $('#title').textContent = t; document.title = `${t} · LiDAR map`; }
 
 /* Place search: Photon (fuzzy, as-you-type, biased to the area on screen) plus Nominatim, merged. */
 const KIND = { village: 'village', hamlet: 'hamlet', town: 'town', city: 'city', locality: 'locality', isolated_dwelling: 'farmstead', suburb: 'district', neighbourhood: 'neighbourhood', peak: 'peak', hill: 'hill', valley: 'valley', ridge: 'ridge', water: 'water', river: 'river', stream: 'stream', archaeological_site: 'archaeological site', ruins: 'ruins', castle: 'castle', municipality: 'municipality', administrative: 'area', county: 'county', state: 'region' };
