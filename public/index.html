@@ -26,7 +26,7 @@
   </div>
   <nav class="tabs" role="tablist" aria-label="Options">
     <button role="tab" id="tab-area" aria-controls="p-area" data-tab="area" aria-selected="true" aria-label="Find and load terrain" title="Find and load terrain"><i data-i="search" data-s="22"></i></button>
-    <button role="tab" id="tab-look" aria-controls="p-look" data-tab="look" aria-selected="false" title="Look at the terrain in 3D">3D</button>
+    <button role="tab" id="tab-look" aria-controls="p-look" data-tab="look" aria-selected="false" title="Look at the terrain in 3D"><i data-i="mountain" data-s="22"></i><span>3D</span></button>
   </nav>
   <p class="next" id="next" aria-live="polite"></p>
   </header>
@@ -96,8 +96,8 @@
   <section class="panel" id="p-look" role="tabpanel" aria-labelledby="tab-look" hidden>
   <div class="sec first">
     <div class="seg two" role="group" aria-label="View">
-      <button id="d3" aria-pressed="false"><i data-i="box" data-s="18"></i> 3D</button>
-      <button id="d2" aria-pressed="true"><i data-i="map" data-s="18"></i> 2D</button>
+      <button id="d3" aria-pressed="false"><i data-i="box" data-s="18"></i> Model</button>
+      <button id="d2" aria-pressed="true"><i data-i="map" data-s="18"></i> Flat map</button>
     </div>
     <p class="hint" id="d3Hint" hidden></p>
   </div>
@@ -130,6 +130,7 @@
         <button data-l="dusk" aria-pressed="false">Dusk</button>
       </div>
       <p class="hint" id="lightHint"></p>
+      <button id="lightReset" class="wide alt"><i data-i="rotate-ccw" data-s="18"></i> <span>Default light: north-west, 30° high</span></button>
       <div hidden><input id="az" type="range" min="0" max="359" value="315"><output id="azO"></output><input id="alt" type="range" min="5" max="75" value="30"><output id="altO"></output></div>
     </div>
     <div class="seg two small" role="group" aria-label="Openness" data-for="open">

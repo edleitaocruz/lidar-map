@@ -378,11 +378,12 @@ const HORIZON = { svf: 1, open: 1, rrim: 1 };
 
 /* Times of day: sun direction and height for Portugal, light and shadow colours, and sky light in the shadows. */
 const LIGHTS = {
-  dawn: { az: 95, alt: 7, lit: [255, 192, 142], shade: [42, 36, 66], amb: 0.24 },
-  morning: { az: 125, alt: 30, lit: [255, 238, 210], shade: [34, 40, 54], amb: 0.12 },
-  midday: { az: 180, alt: 62, lit: [250, 248, 240], shade: [46, 46, 44], amb: 0.1 },
-  afternoon: { az: 235, alt: 32, lit: [255, 226, 182], shade: [42, 34, 36], amb: 0.12 },
-  dusk: { az: 265, alt: 7, lit: [255, 150, 98], shade: [36, 24, 56], amb: 0.24 },
+  // Three tones each: shadow (lit only by the sky), the middle, and full sun, as in photographs of each hour.
+  dawn: { az: 95, alt: 7, lit: [255, 198, 154], mid: [176, 124, 142], shade: [36, 42, 82], amb: 0.22 },
+  morning: { az: 125, alt: 30, lit: [255, 241, 216], mid: [172, 164, 152], shade: [44, 58, 86], amb: 0.12 },
+  midday: { az: 180, alt: 62, lit: [252, 250, 244], mid: [162, 162, 158], shade: [58, 62, 70], amb: 0.1 },
+  afternoon: { az: 235, alt: 32, lit: [255, 222, 158], mid: [184, 150, 110], shade: [58, 46, 60], amb: 0.12 },
+  dusk: { az: 265, alt: 7, lit: [255, 148, 86], mid: [180, 94, 92], shade: [40, 26, 66], amb: 0.22 },
 };
 const lightVec = (az, alt) => { const A = az * D2R, E = alt * D2R; return [Math.sin(A) * Math.cos(E), Math.cos(A) * Math.cos(E), Math.sin(E)]; };
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -417,7 +418,8 @@ function shadeGrid(d, w, h, from, to, z, mode, res, other, field, lohi) {
       if (mode === 'hs' && LT) {
         // Time-of-day light: brightness relative to flat ground in that sun, tinted from shadow to sunlit colour.
         const d = clamp((gx * L[0] + gy * L[1] + L[2]) * nn, 0, 1), t = LT.amb + (1 - LT.amb) * Math.min(1, d / LTn * 0.78);
-        R = Math.min(255, lerp(LT.shade[0], LT.lit[0], t) * TK[0]); G = Math.min(255, lerp(LT.shade[1], LT.lit[1], t) * TK[1]); B = Math.min(255, lerp(LT.shade[2], LT.lit[2], t) * TK[2]);
+        const [a, b, u] = t < 0.5 ? [LT.shade, LT.mid, t * 2] : [LT.mid, LT.lit, t * 2 - 1];
+        R = Math.min(255, lerp(a[0], b[0], u) * TK[0]); G = Math.min(255, lerp(a[1], b[1], u) * TK[1]); B = Math.min(255, lerp(a[2], b[2], u) * TK[2]);
       }
       else if (mode === 'hs') grey(clamp((gx * L[0] + gy * L[1] + L[2]) * nn, 0, 1));
       else if (mode === 'multi') {
@@ -1601,11 +1603,11 @@ function nextUi() {
   }
   else if (loadingArea) t = `Loading “${esc(loadingArea.name)}”: ${loadingArea.done} of ${loadingArea.total} sheets done. You can keep looking around.`;
   else if (viewTotal) t = `Loading 2 m terrain: ${viewDone} of ${viewTotal} sheets.`;
-  else if (S.d3) t = `3D: drag to orbit, right-drag to pan, scroll to zoom. ${tab !== 'look' ? act('look', 'Open the 3D tab') : act('2d', 'Switch to 2D')}`;
+  else if (S.d3) t = `3D: drag to orbit, right-drag to pan, scroll to zoom. ${tab !== 'look' ? act('look', 'Open the 3D tab') : act('2d', 'Flat map')}`;
   else if (!detail) t = 'No detailed survey here: only coarse global terrain (about 30 m).';
   else if (!detail.ready) { t = esc(detail.message || 'The detailed data is not available right now.'); cls = 'warn'; }
-  else if (!detail.areas) t = `${esc(detail.name)} shows directly here, at ${esc(detail.resolution)}. ${act('3d', 'See it in 3D')}`;
-  else if (areaInView() && detailUsable()) { const a = areaHere(); t = `${a ? `“${esc(a.name)}” is ready.` : 'Detailed terrain in view.'} ${act('3d', 'See it in 3D')}`; }
+  else if (!detail.areas) t = `${esc(detail.name)} shows directly here, at ${esc(detail.resolution)}. ${act('3d', 'See the 3D model')}`;
+  else if (areaInView() && detailUsable()) { const a = areaHere(); t = `${a ? `“${esc(a.name)}” is ready.` : 'Detailed terrain in view.'} ${act('3d', 'See the 3D model')}`; }
   else if (areaInView()) t = `Zoom in to see your area at 50 cm.`;
   else if (S.q2 && detailUsable()) t = `Scouting at 2 m. ${act('new', 'New area')} to get 50 cm here.`;
   else t = `No detailed data on screen. ${act('new', 'New area')} for 50 cm, ${areas.length ? 'open one of your areas, ' : ''}or ${act('scout', 'scout at 2 m')}.`;
@@ -1639,7 +1641,7 @@ function ui() {
   if (MORE.includes(p.mode)) moreOpen = true;
   $('#modesMore').hidden = !moreOpen; $('#moreStyles').setAttribute('aria-expanded', moreOpen); lbl($('#moreStyles'), moreOpen ? 'Fewer styles' : 'More styles');
   $('#moreStyles').hidden = MORE.includes(p.mode);
-  $('#dimLbl').textContent = S.d3 ? '(3D view)' : '(2D map)';
+  $('#dimLbl').textContent = S.d3 ? '(3D model)' : '(flat map)';
   $('#tcHint').textContent = ['elev', 'lrm', 'rrim'].includes(p.mode) ? 'not used by this style (it has its own colours)' : p.mode === 'chm' ? 'ground without trees' : 'lit ground';
   document.querySelectorAll('[data-base]').forEach(b => b.setAttribute('aria-pressed', b.dataset.base === S.base));
   document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === p.mode || (b.dataset.m === 'chm' && S.mode === 'chm' && p.mode === 'chm')));
@@ -1649,6 +1651,7 @@ function ui() {
   const dir = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(S.az / 45) % 8];
   $('#lightHint').textContent = S.light === 'custom' ? `Light from the ${dir} (${S.az}°), sun ${S.alt}° high. Drag the blue dot to turn it, the sun to raise or lower it, or pick a time of day.`
     : `${S.light[0].toUpperCase() + S.light.slice(1)}: light from the ${dir}, sun ${S.alt}° high${S.mode === 'hs' ? ', in its colours' : ''}. Click it again to go back to your own light.`;
+  $('#lightReset').disabled = S.light === 'custom' && S.az === LOOK.az && S.alt === LOOK.alt;
   sunUi();
   $('#opPos').setAttribute('aria-pressed', S.opn === 'pos'); $('#opNeg').setAttribute('aria-pressed', S.opn === 'neg'); $('#hrO').textContent = S.hr + ' m'; $('#depO').textContent = S.dep ? S.dep + '%' : 'off';
   $('#azO').textContent = S.az + '°'; $('#altO').textContent = S.alt + '°'; $('#exO').textContent = S.ex + '×'; $('#rO').textContent = S.r + ' m'; $('#rgO').textContent = '±' + S.rg + ' m';
@@ -1779,7 +1782,7 @@ function sunUi() {
     <line x1="${sx}" y1="${sy}" x2="${SUN.cx}" y2="${SUN.cy}" class="beam"/>
     <circle cx="${SUN.cx}" cy="${SUN.cy}" r="3" class="centre"/>
     <circle cx="${fx}" cy="${fy}" r="9" class="foot" data-h="az"/>
-    <g transform="translate(${sx - 13},${sy - 13})" class="sun" data-h="el"><circle cx="13" cy="13" r="15" class="sunbg"/><g transform="translate(1,1)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ico('sun', 24).replace(/^<svg[^>]*>|<\/svg>$/g, '')}</g></g>`;
+    <g transform="translate(${sx - 13},${sy - 13})" class="sun" data-h="el"><circle cx="13" cy="13" r="15" class="sunbg"${LIGHTS[S.light] ? ` style="fill:rgb(${LIGHTS[S.light].lit})"` : ''}/><g transform="translate(1,1)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ico('sun', 24).replace(/^<svg[^>]*>|<\/svg>$/g, '')}</g></g>`;
   svg.setAttribute('aria-valuetext', `Light from ${Math.round(S.az)} degrees, sun ${Math.round(S.alt)} degrees high`);
 }
 function sunSet(az, alt, done) {
@@ -1809,6 +1812,8 @@ function sunSet(az, alt, done) {
 
 /* Settings sheet: close button; full screen icon */
 $('#setClose').onclick = () => setSettings(false);
+/* Default light: from the north-west, 30° high, true to the map (the usual reading of relief). */
+$('#lightReset').onclick = () => { S.light = 'custom'; sunSet(LOOK.az, LOOK.alt, true); };
 document.addEventListener('fullscreenchange', () => { $('#fs').innerHTML = ico(document.fullscreenElement ? 'minimize' : 'maximize', 20); });
 
 /* Tabs */

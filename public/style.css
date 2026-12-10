@@ -43,7 +43,10 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 .tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;margin:10px -16px 0;border-bottom:0}
 .tabs button{background:transparent;border:0;border-bottom:3px solid transparent;min-height:48px;cursor:pointer;color:var(--mute);font-weight:500;font-size:15px;display:flex;align-items:center;justify-content:center;gap:6px}
 .tabs button:hover:not(:disabled){background:var(--hover)}
-.tabs button[aria-selected=true]{color:var(--blueInk);border-bottom-color:var(--blue)}
+.tabs button[aria-selected=true]{color:var(--blueInk);border-bottom-color:var(--blue);background:var(--blueTint);font-weight:700}
+.tabs{border-bottom:1px solid var(--line)}
+/* The open tab's panel carries a thin blue edge, so it reads at a glance which tab you are in. */
+.panel{border-left:3px solid var(--blue);margin-left:-16px;padding-left:13px}
 .tabs button:disabled{color:#bdc1c6;cursor:not-allowed}
 .next{margin:10px 0 0;font-size:13.5px;line-height:1.45;color:var(--ink);background:var(--blueTint);border-radius:8px;padding:8px 12px;min-height:2.6em}
 .next.warn{background:var(--amberTint);color:var(--amber)}
@@ -243,6 +246,7 @@ button.icon:hover{background:var(--hover)}
 .colors input::-moz-color-swatch{border:0;border-radius:50%}
 .colors small{display:block;color:var(--mute);font-size:12px;line-height:1.25}
 #addTrees{margin-top:4px}
+#lightReset{margin-top:2px}
 
 /* Phones: the map fills the screen; the panel is a bottom sheet that slides up over it. */
 @media(max-width:760px){
