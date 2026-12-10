@@ -42,7 +42,7 @@ const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) || 0);
 const MORE = ['slope', 'lrm', 'svf', 'rrim'];   // styles behind "More styles"
 let moreOpen = MORE.includes(S.mode);
 const SUN = { cx: 150, cy: 132, R: 118, K: 0.36, H: 100 };   // the sun control's drawing
-let sunDrag = null, sunYaw = null;
+let sunDrag = null, sunYaw = null, sunNorth = false;   // sunNorth: the light diagram stays north-up instead of turning with the 3D view
 const MEAS = { on: false, pts: [], r: null };   // the measuring tool: up to two Mercator points and the result
 // Place names and area squares have their own on/off in 2D and in 3D (off by default in 3D, for a clean model).
 Object.defineProperties(S, {
@@ -1719,7 +1719,7 @@ function ui() {
   document.querySelectorAll('[data-for]').forEach(el => el.classList.toggle('off', !el.dataset.for.split(' ').includes(p.mode)));
   document.querySelectorAll('#lights button').forEach(b => b.setAttribute('aria-pressed', S.light === b.dataset.l));
   const dir = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(S.az / 45) % 8];
-  $('#lightHint').textContent = S.light === 'custom' ? `Light from the ${dir} (${S.az}°), sun ${S.alt}° high. Drag the blue dot to turn it, the sun to raise or lower it, or pick a time of day.`
+  $('#lightHint').textContent = S.light === 'custom' ? `Light from the ${dir} (${S.az}°), sun ${S.alt}° high. Drag the blue dot to turn it, the sun to raise or lower it, or pick a time of day.${S.d3 ? (sunNorth ? ' The diagram is north-up (N is blue); click N to let it turn with the view.' : ' The diagram turns with the view; click its N to put it north-up.') : ''}`
     : `${S.light[0].toUpperCase() + S.light.slice(1)}: light from the ${dir}, sun ${S.alt}° high${S.mode === 'hs' ? ', in its colours' : ''}. Click it again to go back to your own light.`;
   $('#lightReset').disabled = S.light === 'custom' && S.az === LOOK.az && S.alt === LOOK.alt;
   sunUi();
@@ -1891,13 +1891,13 @@ $('#moreStyles').onclick = () => { moreOpen = !moreOpen; ui(); };
 /* The sun: a tilted ground disc with north on it. Drag the blue dot round the rim to turn the light,
    the sun along the arc to raise or lower it. The disc turns with the 3D view, so north matches the screen. */
 function sunPt(az, el, rad = SUN.R) {
-  const a = (az * D2R) + (S.d3 ? G3.yaw() : 0), e = el * D2R;
+  const a = (az * D2R) + (S.d3 && !sunNorth ? G3.yaw() : 0), e = el * D2R;
   return [SUN.cx + rad * Math.cos(e) * Math.sin(a), SUN.cy - rad * Math.cos(e) * Math.cos(a) * SUN.K - SUN.H * Math.sin(e) * rad / SUN.R];
 }
 function sunUi() {
   const svg = $('#sunCtl'); if (!svg || svg.closest('[hidden]') || svg.parentElement.classList.contains('off')) return;
-  const yaw = S.d3 ? G3.yaw() : 0;
-  if (sunYaw === `${yaw}|${S.az}|${S.alt}` && svg.firstChild) return; sunYaw = `${yaw}|${S.az}|${S.alt}`;
+  const yaw = S.d3 && !sunNorth ? G3.yaw() : 0;
+  if (sunYaw === `${yaw}|${S.az}|${S.alt}|${S.light}|${sunNorth}` && svg.firstChild) return; sunYaw = `${yaw}|${S.az}|${S.alt}|${S.light}|${sunNorth}`;
   let arc = '';
   for (let e = 0; e <= 180; e += 5) { const [x, y] = e <= 90 ? sunPt(S.az, e) : sunPt(S.az + 180, 180 - e); arc += (e ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }
   const [sx, sy] = sunPt(S.az, S.alt), [fx, fy] = sunPt(S.az, 0), [nx, ny] = sunPt(0, 0, SUN.R + 12), [n0x, n0y] = sunPt(0, 0, SUN.R * 0.55);
@@ -1905,7 +1905,7 @@ function sunUi() {
   svg.innerHTML = `<ellipse cx="${SUN.cx}" cy="${SUN.cy}" rx="${SUN.R}" ry="${SUN.R * SUN.K}" class="disc"/>
     <ellipse cx="${SUN.cx}" cy="${SUN.cy}" rx="${SUN.R}" ry="${SUN.R * SUN.K}" class="rim" data-h="az"/>
     <line x1="${SUN.cx}" y1="${SUN.cy}" x2="${n0x}" y2="${n0y}" class="nline"/>
-    <text x="${nx}" y="${ny + 4}" class="nlab">N</text>
+    <g class="nbtn${sunNorth ? ' on' : ''}" data-h="north" role="button" aria-label="${sunNorth ? 'The diagram is north-up. Click to let it turn with the 3D view' : 'Click to set the diagram north-up (real orientation)'}"><title>${sunNorth ? 'North-up. Click to turn with the 3D view again' : 'Click: north-up (real orientation)'}</title><circle cx="${nx}" cy="${ny}" r="11"/><text x="${nx}" y="${ny + 4.5}" class="nlab">N</text></g>
     <path d="${arc}" class="arc"/>
     <line x1="${SUN.cx}" y1="${SUN.cy}" x2="${ox}" y2="${oy}" class="shadow"/>
     <line x1="${sx}" y1="${sy}" x2="${SUN.cx}" y2="${SUN.cy}" class="beam"/>
@@ -1924,16 +1924,18 @@ function sunSet(az, alt, done) {
   const pt = e => { const b = svg.getBoundingClientRect(), k = 300 / b.width; return [(e.clientX - b.left) * k, (e.clientY - b.top) * k]; };
   svg.addEventListener('pointerdown', e => {
     const h = e.target.closest('[data-h]'); if (!h) return;
+    if (h.dataset.h === 'north') { sunNorth = !sunNorth; ui(); e.preventDefault(); return; }
     sunDrag = h.dataset.h; svg.setPointerCapture(e.pointerId); e.preventDefault();
   });
   svg.addEventListener('pointermove', e => {
     if (!sunDrag) return; const [x, y] = pt(e);
-    if (sunDrag === 'az') sunSet(Math.atan2(x - SUN.cx, -(y - SUN.cy) / SUN.K) / D2R - (S.d3 ? G3.yaw() / D2R : 0), S.alt);
+    if (sunDrag === 'az') sunSet(Math.atan2(x - SUN.cx, -(y - SUN.cy) / SUN.K) / D2R - (S.d3 && !sunNorth ? G3.yaw() / D2R : 0), S.alt);
     else { let best = S.alt, bd = 1e9; for (let t = 5; t <= 75; t++) { const [qx, qy] = sunPt(S.az, t), d = (qx - x) ** 2 + (qy - y) ** 2; if (d < bd) { bd = d; best = t; } } sunSet(S.az, best); }
   });
   const end = () => { if (sunDrag) { sunDrag = null; after(); } };
   svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
   svg.addEventListener('keydown', e => {
+    if (e.key === 'n' || e.key === 'N') { sunNorth = !sunNorth; ui(); e.preventDefault(); return; }
     const k = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, 2], ArrowDown: [0, -2] }[e.key]; if (!k) return;
     e.preventDefault(); sunSet(S.az + k[0], S.alt + k[1], true);
   });

@@ -133,7 +133,12 @@ button.icon:hover{background:var(--hover)}
 #sunCtl .disc{fill:var(--hover);stroke:var(--line)}
 #sunCtl .rim{fill:none;stroke:var(--blue);stroke-width:12;opacity:.13;cursor:grab}
 #sunCtl .nline{stroke:#9aa0a6;stroke-dasharray:3 3}
-#sunCtl .nlab{font:500 13px Roboto,sans-serif;fill:var(--ink);text-anchor:middle}
+#sunCtl .nlab{font:700 13px Roboto,sans-serif;fill:var(--ink);text-anchor:middle;pointer-events:none}
+#sunCtl .nbtn{cursor:pointer}
+#sunCtl .nbtn circle{fill:#fff;stroke:var(--line)}
+#sunCtl .nbtn:hover circle{fill:var(--blueTint);stroke:var(--blue)}
+#sunCtl .nbtn.on circle{fill:var(--blue);stroke:var(--blue)}
+#sunCtl .nbtn.on .nlab{fill:#fff}
 #sunCtl .arc{fill:none;stroke:#f9ab00;stroke-width:1.5;stroke-dasharray:4 4}
 #sunCtl .shadow{stroke:#5f6368;stroke-width:3;stroke-linecap:round}
 #sunCtl .beam{stroke:#f9ab00;opacity:.55}
