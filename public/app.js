@@ -43,6 +43,7 @@ const MORE = ['slope', 'lrm', 'svf', 'rrim'];   // styles behind "More styles"
 let moreOpen = MORE.includes(S.mode);
 const SUN = { cx: 150, cy: 132, R: 118, K: 0.36, H: 100 };   // the sun control's drawing
 let sunDrag = null, sunYaw = null;
+const MEAS = { on: false, pts: [], r: null };   // the measuring tool: up to two Mercator points and the result
 // Place names and area squares have their own on/off in 2D and in 3D (off by default in 3D, for a clean model).
 Object.defineProperties(S, {
   labels: { get: () => (S.d3 ? S.lab3 : S.lab2), set: v => { if (S.d3) S.lab3 = v; else S.lab2 = v; } },
@@ -648,6 +649,7 @@ function paintOver() {
   // Village and place names over the relief, so small localities can be found by eye.
   // Squares and pin first; place names then avoid the pin and its name.
   const taken = drawAreas(cOver);
+  if (MEAS.pts.length) { const [a, b] = MEAS.pts; drawMeasure(cOver, [toScr(a[0], a[1]), ...(b ? [toScr(b[0], b[1])] : [])], b ? measText() : '', taken); }
   if (S.labels && S.base !== 'map') { const r = res(); drawLabels(cOver, W, H, V.mx - W / 2 * r, V.my + H / 2 * r, r, 1, taken); }
   const p = plan();
   if (p.right) {
@@ -753,8 +755,37 @@ const G3 = (() => {
       }
     } finally { busy(false); }
   }
-  let meshInfo = null;
+  let meshInfo = null, lastV = null;
   const c2 = $('#gl2'), x2 = c2.getContext('2d');
+  /** Model height (model units) at model x, z, bilinear; NaN off the model. */
+  function heightAt(x, zz) {
+    const { z, nx, ny, sx, sy, zmin, ex } = meshInfo;
+    const fx = (x + sx / 2) / sx * (nx - 1), fy = (zz + sy / 2) / sy * (ny - 1);
+    if (fx < 0 || fy < 0 || fx > nx - 1 || fy > ny - 1) return NaN;
+    const i = Math.min(nx - 2, Math.floor(fx)), j = Math.min(ny - 2, Math.floor(fy)), u = fx - i, v = fy - j, q = j * nx + i;
+    const h = (z[q] * (1 - u) + z[q + 1] * u) * (1 - v) + (z[q + nx] * (1 - u) + z[q + nx + 1] * u) * v;
+    return (h - zmin) * ex;
+  }
+  /** The point of the model under the screen point px, py (CSS pixels of the 3D canvas): [mx, my] or null. */
+  function pick(px, py) {
+    if (!lastV || !meshInfo) return null;
+    const { eye, xA, yA, zA, fy, asp } = lastV, cw = c.width / DPR, ch = c.height / DPR;
+    const nxs = (px / cw) * 2 - 1, nys = 1 - (py / ch) * 2;
+    const d = norm([xA[0] * nxs * asp / fy + yA[0] * nys / fy - zA[0], xA[1] * nxs * asp / fy + yA[1] * nys / fy - zA[1], xA[2] * nxs * asp / fy + yA[2] * nys / fy - zA[2]]);
+    const step = reg.size / 3000, maxT = cam.dist * 20 + reg.size * 4;
+    let prev = 0, above = true;
+    for (let t = 0; t < maxT; t += step * (1 + t / (reg.size * 0.5))) {
+      const x = eye[0] + d[0] * t, y = eye[1] + d[1] * t, zz = eye[2] + d[2] * t, h = heightAt(x, zz);
+      if (h === h && y <= h) {
+        let a = prev, b = t;   // refine between the last point above and this one
+        for (let k = 0; k < 20; k++) { const m = (a + b) / 2, hm = heightAt(eye[0] + d[0] * m, eye[2] + d[2] * m); if (hm === hm && eye[1] + d[1] * m <= hm) b = m; else a = m; }
+        const X = eye[0] + d[0] * b, Z = eye[2] + d[2] * b, { sx, sy } = meshInfo;
+        return [reg.wx0 + (X + sx / 2) / sx * reg.ww, reg.wy0 - (Z + sy / 2) / sy * reg.wh];
+      }
+      prev = t; above = true;
+    }
+    return null;
+  }
   /** The pin in 3D: a thin stem from the ground up to the pin symbol, drawn over the model. */
   /** Names and the pin over the 3D model, drawn flat on the screen at a fixed size, like a normal map. */
   function drawPin3D(MVP) {
@@ -785,6 +816,12 @@ const G3 = (() => {
         boxes.push([b[0] - 12, b[1] - 32, b[0] + 12, b[1] + 2]);
         pinAt = b;
       }
+    }
+    if (MEAS.pts.length) {
+      // The measured line, draped on the ground.
+      const [a, b] = MEAS.pts, n = b ? 96 : 0, P = [];
+      for (let k = 0; k <= n; k++) { const t = n ? k / n : 0, q = ground(a[0] + ((b || a)[0] - a[0]) * t, a[1] + ((b || a)[1] - a[1]) * t, reg.size * 0.0015); if (q) P.push(q); }
+      drawMeasure(x2, P, b ? measText() : '', boxes);
     }
     if (S.lab3) {
       // Detail of names follows how close the camera is, as zooming would on a map.
@@ -903,6 +940,7 @@ const G3 = (() => {
     const zA = norm(sub(eye, t)), xA = norm(cross([0, 1, 0], zA)), yA = cross(zA, xA), asp = c.width / c.height;
     const view = [xA[0], yA[0], zA[0], 0, xA[1], yA[1], zA[1], 0, xA[2], yA[2], zA[2], 0, -dot(xA, eye), -dot(yA, eye), -dot(zA, eye), 1];
     const P = [fy / asp, 0, 0, 0, 0, fy, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0];
+    lastV = { eye, xA, yA, zA, fy, asp };
     gl.useProgram(prog); gl.uniformMatrix4fv(U.M, false, mul(P, view));
     gl.uniform3fv(U.C, sky);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(U.T, 0);
@@ -912,20 +950,26 @@ const G3 = (() => {
   const pts = new Map(); let mode = '', pinch = null;
   const clampD = v => clamp(v, reg.size * 0.01, reg.size * 6);
   c.addEventListener('contextmenu', e => e.preventDefault());
+  let tap3 = null;
   c.addEventListener('pointerdown', e => {
     c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+    tap3 = pts.size === 1 ? { x: e.clientX, y: e.clientY, ox: e.offsetX, oy: e.offsetY } : null;
     mode = e.button === 2 || e.shiftKey ? 'pan' : 'rot';
     if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), dist: cam.dist }; }
   });
   c.addEventListener('pointermove', e => {
     const p = pts.get(e.pointerId); if (!p) return;
     const dx = e.clientX - p[0], dy = e.clientY - p[1]; pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (tap3 && Math.hypot(e.clientX - tap3.x, e.clientY - tap3.y) > 5) tap3 = null;
     if (pts.size === 2 && pinch) { const [a, b] = [...pts.values()]; cam.dist = clampD(pinch.dist * pinch.d / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1]))); }
     else if (mode === 'pan') { const k = cam.dist * 0.0016, sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw); cam.tx += -dx * k * cy - dy * k * sy; cam.tz += dx * k * sy - dy * k * cy; }
     else { cam.yaw -= dx * 0.006; cam.pitch = clamp(cam.pitch + dy * 0.006, 0.06, 1.53); }
     draw();
   });
-  const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
+  const up = e => {
+    if (MEAS.on && tap3 && e.type === 'pointerup' && pts.size === 1) { const q = pick(tap3.ox, tap3.oy); if (q) measureAdd(q[0], q[1]); }
+    tap3 = null; pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
+  };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
   c.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clampD(cam.dist * Math.exp(e.deltaY * 0.0012)); draw(); }, { passive: false });
   return { enter, rebuild, render, resize, region: () => reg, yaw: () => cam.yaw, faceNorth: () => { cam.yaw = 0; render(); },
@@ -1746,6 +1790,64 @@ function northUi() {
 }
 $('#north').onclick = () => { if (S.d3) G3.faceNorth(); };
 
+/* Measure: click two points (2D or 3D) for the distance, along the ground, and the height difference. */
+function measureSet(on) {
+  MEAS.on = on; if (!on) MEAS.pts = [];
+  $('#measure').setAttribute('aria-pressed', on); $('#measuring').hidden = !on;
+  cvOver.classList.toggle('meas', on); $('#gl').classList.toggle('meas', on);
+  measUi(); S.d3 ? G3.render() : draw();
+}
+function groundAt(mx, my) { const w = 0.6; return buildGrid('dtm', 1, 1, mx - w / 2, my + w / 2, w, { request: false })[0]; }
+function measureAdd(mx, my) {
+  if (MEAS.pts.length >= 2) MEAS.pts = [];
+  MEAS.pts.push([mx, my]);
+  if (MEAS.pts.length === 2) {
+    const [a, b] = MEAS.pts, la = yToLat(a[1]), lb = yToLat(b[1]), dLat = (lb - la) * D2R, dLon = (xToLon(b[0]) - xToLon(a[0])) * D2R;
+    const flat = 2 * 6371008.8 * Math.asin(Math.sqrt(Math.sin(dLat / 2) ** 2 + Math.cos(la * D2R) * Math.cos(lb * D2R) * Math.sin(dLon / 2) ** 2));
+    // Along the ground: the profile sampled about every metre (at most 600 samples).
+    const n = clamp(Math.round(flat), 8, 600); let along = 0, prev = groundAt(a[0], a[1]), h0 = prev, h1 = prev, ok = prev === prev;
+    for (let k = 1; k <= n; k++) {
+      const t = k / n, h = groundAt(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+      if (h === h && prev === prev) along += Math.hypot(flat / n, h - prev); else { along += flat / n; ok = false; }
+      if (h === h) { prev = h; h1 = h; }
+    }
+    MEAS.r = { flat, along, dh: h1 - h0, ok: ok && h0 === h0 };
+  } else MEAS.r = null;
+  measUi(); S.d3 ? G3.render() : draw();
+}
+const fmtLen = m => (m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 1 : 2) + ' km' : m >= 10 ? Math.round(m) + ' m' : m.toFixed(1) + ' m');
+function measText() {
+  const r = MEAS.r; if (!r) return '';
+  return `${fmtLen(r.flat)}${r.ok ? ` · ${r.dh >= 0 ? '+' : '−'}${Math.abs(r.dh).toFixed(1)} m` : ''}`;
+}
+function measUi() {
+  const r = MEAS.r;
+  $('#measTxt').textContent = !MEAS.pts.length ? 'Click two points to measure' : MEAS.pts.length === 1 ? 'Now click the second point'
+    : `${fmtLen(r.flat)} straight${r.ok ? `, ${fmtLen(r.along)} along the ground, height ${r.dh >= 0 ? '+' : '−'}${Math.abs(r.dh).toFixed(1)} m (${Math.round(Math.atan2(Math.abs(r.dh), r.flat) / D2R)}°)` : ''}. Click again for a new one`;
+  $('#measClear').hidden = !MEAS.pts.length;
+}
+/** The measured line, its end points and its label, on a 2D canvas (points in CSS pixels). */
+function drawMeasure(ctx, P, text, boxes) {
+  if (!P.length) return;
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (P.length > 1) {
+    ctx.beginPath(); P.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 5; ctx.stroke(); ctx.strokeStyle = '#fbbc04'; ctx.lineWidth = 2.5; ctx.stroke();
+  }
+  for (const [x, y] of [P[0], P[P.length - 1]]) { ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#202124'; ctx.stroke(); }
+  if (text) {
+    const [x, y] = P[Math.floor(P.length / 2)];
+    ctx.font = '500 13px Roboto,sans-serif'; const w = ctx.measureText(text).width + 18;
+    ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 4; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 30, w, 24, 12); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.fillStyle = '#202124'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y - 18);
+    if (boxes) boxes.push([x - w / 2, y - 30, x + w / 2, y - 6]);
+  }
+  ctx.restore();
+}
+$('#measure').onclick = () => measureSet(!MEAS.on);
+$('#measDone').onclick = () => measureSet(false);
+$('#measClear').onclick = () => { MEAS.pts = []; MEAS.r = null; measUi(); S.d3 ? G3.render() : draw(); };
+
 /* Your areas: the place name opens them. */
 function setAreasMenu(open) {
   $('#areasMenu').hidden = !open; $('#placeBtn').setAttribute('aria-expanded', open);
@@ -1971,6 +2073,7 @@ $('#resetLook').onclick = () => {
 };
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
+  if (e.key === 'Escape' && MEAS.on) { measureSet(false); return; }
   if (e.key === 'Escape' && AR.pinning) { setPinning(false); return; }
   if (AR.drawing && e.key === 'Escape') { AR.drawing = null; ui(); draw(); return; }
   if (AR.drawing && e.key === 'Enter') { finishDrawing(); return; }
@@ -1979,6 +2082,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#settings').hidden) { setSettings(false); return; }
   if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) { toggleFs(); return; }
   if (e.key === '[') { setTray($('.app').classList.contains('collapsed')); return; }
+  if ((e.key === 'm' || e.key === 'M') && !e.metaKey && !e.ctrlKey) { measureSet(!MEAS.on); return; }
   if (e.key === 'p' || e.key === 'P') { S.pin = !S.pin; ui(); S.d3 ? G3.render() : draw(); return; }
   if (e.key === 'g' || e.key === 'G') { S.grid = !S.grid; $('#grid').checked = S.grid; after(); return; }
   if (e.key === 't' || e.key === 'T') { const a = surfacesHere(); if (a.includes('dsm') && a.includes('dtm')) setSurf(S.surf === 'dsm' ? 'dtm' : 'dsm'); }
@@ -2038,6 +2142,7 @@ const up2 = e => {
     if (first && d.pts.length >= 3 && Math.hypot(first[0] - tap.x, first[1] - tap.y) < 14) finishDrawing();       // closed on the first point
     else if (!last || Math.hypot(last[0] - tap.x, last[1] - tap.y) > 5) { d.pts.push([mx, my]); ui(); draw(); }
   }
+  else if (MEAS.on && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') { const [mx, my] = toWld(tap.x, tap.y); measureAdd(mx, my); }
   else if (AR.editing && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup' && !AR.checking) {
     const [mx, my] = toWld(tap.x, tap.y); fetchArea({ toggle: [+xToLon(mx).toFixed(6), +yToLat(my).toFixed(6)] });
   }

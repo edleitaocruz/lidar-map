@@ -223,7 +223,9 @@ button.icon:hover{background:var(--hover)}
 .pinning{top:12px;left:50%;transform:translateX(-50%);background:#202124;color:#e8eaed;padding:6px 8px 6px 14px;border-radius:20px;white-space:nowrap;display:flex;align-items:center;gap:8px;box-shadow:var(--sh2)}
 .pinning button{display:inline-flex;align-items:center;gap:4px;font-weight:500;color:#8ab4f8;background:transparent;border:0;border-radius:16px;cursor:pointer;min-height:32px;padding:0 10px}
 .pinning button:hover{background:rgba(138,180,248,.12)}
-#drawing{top:60px}#editing{top:12px}
+#drawing{top:60px}#editing{top:12px}#measuring{top:60px;max-width:calc(100% - 140px);white-space:normal}
+.tools #measure[aria-pressed=true]{color:var(--blueInk);background:var(--blueTint)}
+#gl.meas,#over.meas{cursor:crosshair}
 .traybtn{left:0;top:50%;transform:translateY(-50%);width:24px;height:56px;border:0;border-radius:0 8px 8px 0;background:var(--panel);color:var(--mute);cursor:pointer;padding:0;display:grid;place-items:center;z-index:4;box-shadow:var(--sh1)}
 .traybtn:hover{color:var(--ink)}
 .app.collapsed .traybtn svg{transform:rotate(180deg)}

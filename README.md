@@ -42,6 +42,8 @@ underneath (none, streets, satellite), the **colours** (terrain: tints the grey 
 background: where there is no terrain, in 2D and behind the 3D model; both remembered), what shows on the map
 (place names, the pin, the area squares; each set separately in 2D and 3D), **Reset to defaults**, and storage.
 Names are drawn flat at a fixed size, also in 3D. A north arrow turns with the 3D view; click it to face north.
+The **ruler** button (or M) measures: click two points, on the flat map or on the 3D model, for the straight
+distance, the distance along the ground (from the bare-earth profile) and the height difference.
 **Madeira and Porto Santo** use the regional terrain models of DROTe (Região Autónoma da Madeira), 5–10 m,
 asked for tile by tile from its GeoServer (WCS) and kept; nothing to pin or download. The layers are found on the
 server's own list at start (`MADEIRA_GEOSERVER` to change the address). Check with `node local.mjs --test-madeira`.

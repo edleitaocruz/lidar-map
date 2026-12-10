@@ -168,6 +168,7 @@
   <div class="ov tools">
     <button id="gear" aria-label="Settings" aria-expanded="false" aria-controls="settings" title="Settings"><i data-i="settings" data-s="20"></i></button>
     <div class="zoom"><button id="zin" aria-label="Zoom in" title="Zoom in"><i data-i="plus" data-s="20"></i></button><button id="zout" aria-label="Zoom out" title="Zoom out"><i data-i="minus" data-s="20"></i></button></div>
+    <button id="measure" aria-label="Measure a distance" aria-pressed="false" title="Measure a distance (M)"><i data-i="ruler" data-s="20"></i></button>
     <button id="fs" aria-label="Full screen" aria-pressed="false" title="Full screen (F)"><i data-i="maximize" data-s="20"></i></button>
   </div>
   <div class="ov read" id="read">Move over the map</div>
@@ -206,6 +207,7 @@
   <div class="ov busy" id="busy" hidden></div>
   <div class="ov pinning" id="pinning" hidden><i data-i="map-pin" data-s="18"></i> Tap the map to place the pin <button id="pinCancel">Cancel</button></div>
   <div class="ov pinning" id="editing" hidden><i data-i="grid-2x2" data-s="18"></i> Tap squares to add or remove them <button id="editDone">Done</button></div>
+  <div class="ov pinning" id="measuring" hidden><i data-i="ruler" data-s="18"></i> <span id="measTxt">Click two points to measure</span> <button id="measClear">Clear</button> <button id="measDone">Done</button></div>
   <div class="ov pinning" id="drawing" hidden><i data-i="pen-line" data-s="18"></i> <span id="drawTxt">Click points around the area</span> <button id="drawUndo"><i data-i="undo-2" data-s="16"></i> Undo</button> <button id="drawDone">Finish</button> <button id="drawCancel">Cancel</button></div>
 </main>
 </div>
