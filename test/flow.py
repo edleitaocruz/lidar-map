@@ -36,9 +36,10 @@ async def main():
         await pg.screenshot(path=SH + 'f05_loaded_look.png'); print('6 next:', await nxt())
         print('  surf hint:', await pg.inner_text('#surfHint'), '| addTrees hidden:', await pg.is_hidden('#addTrees'), '| dsm disabled:', await pg.is_disabled('#vDSM'))
         st = await pg.evaluate("fetch('/api/storage?src=pt-dgt').then(r=>r.json())"); print('  storage:', json.dumps({k: st[k] for k in ('inAreasBare', 'inAreasTrees', 'm2')}))
-        # colours
+        # colours (settings sheet)
+        await pg.click('#gear'); await pg.wait_for_timeout(300); await pg.screenshot(path=SH + 'f05b_settings.png')
         await pg.evaluate("""() => { const s = (id, v) => { const el = document.querySelector(id); el.value = v; el.dispatchEvent(new Event('input')); }; s('#tc', '#d9a066'); s('#bgc', '#2a3d55'); }""")
-        await pg.wait_for_timeout(2500)
+        await pg.wait_for_timeout(2500); await pg.click('#setClose')
         await pg.click('#zout'); await pg.wait_for_timeout(3000)
         await pg.screenshot(path=SH + 'f06_colours.png')
         # add trees
@@ -49,14 +50,16 @@ async def main():
             await pg.wait_for_timeout(3000)
         await pg.wait_for_timeout(2500)
         print('8 dsm disabled after trees:', await pg.is_disabled('#vDSM'), '| addTrees hidden:', await pg.is_hidden('#addTrees'))
-        await pg.click('[data-m=chm]'); await pg.wait_for_timeout(3000)
+        await pg.click('[data-m=chm]'); await pg.wait_for_timeout(5000)
         await pg.screenshot(path=SH + 'f08_chm.png')
         st = await pg.evaluate("fetch('/api/storage?src=pt-dgt').then(r=>r.json())"); print('  storage:', json.dumps({k: st[k] for k in ('inAreasBare', 'inAreasTrees')}))
-        # 3D
-        await pg.click('#d3'); await pg.wait_for_timeout(9000)
+        # 3D (already in 3D after loading)
+        print('9 in 3D:', await pg.get_attribute('#d3', 'aria-pressed'))
+        await pg.wait_for_timeout(6000)
         await pg.screenshot(path=SH + 'f09_3d.png'); print('9 next:', await nxt())
         # menu: remove trees
         await pg.click('#tab-area'); await pg.wait_for_timeout(800)
+        await pg.click('#placeBtn'); await pg.wait_for_timeout(300)
         await pg.click('#areaList [data-menu]'); await pg.wait_for_timeout(200)
         await pg.screenshot(path=SH + 'f10_menu.png')
         await pg.click('#areaList [data-drop]'); await pg.wait_for_timeout(200); print('10 drop ask:', await pg.inner_text('#areaList [data-drop]'))
@@ -66,12 +69,14 @@ async def main():
         print('11 next:', await nxt()); print('  list:', await pg.inner_text('#areaList'))
         st = await pg.evaluate("fetch('/api/storage?src=pt-dgt').then(r=>r.json())"); print('  storage:', json.dumps({k: st[k] for k in ('inAreasBare', 'inAreasTrees')}))
         # reset look
-        await pg.click('#tab-look'); await pg.click('#resetLook'); await pg.wait_for_timeout(2000)
+        await pg.keyboard.press('Escape'); await pg.mouse.click(900, 500)
+        await pg.click('#gear'); await pg.click('#resetLook'); await pg.wait_for_timeout(2000)
         print('12 after reset tc/bg:', await pg.input_value('#tc'), await pg.input_value('#bgc'), '| mode pressed:', await pg.get_attribute('[data-m=hs]', 'aria-pressed'))
         await pg.screenshot(path=SH + 'f11_reset.png')
         # empty place
         await pg.goto('about:blank'); await pg.goto('http://localhost:8888/' + Q + '#40.30,-8.10,15.5'); await pg.wait_for_timeout(6000)
         await pg.screenshot(path=SH + 'f12_elsewhere.png'); print('13 next:', await nxt())
+        print('  3D tab disabled here?', await pg.is_disabled('#tab-look'))
         await pg.click('#next [data-act=scout]'); await pg.wait_for_timeout(600)
         print('LOGS:', '\n'.join(logs[:20]) or 'none')
         await b.close()

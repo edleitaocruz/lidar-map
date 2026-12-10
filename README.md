@@ -1,4 +1,4 @@
-# LIDAR map
+# LiDAR map
 
 A personal viewer for high-resolution LiDAR terrain. Search a place and the title becomes its name.
 Switch between **bare earth** (terrain model, DTM) and **with trees** (surface model, DSM), swipe between
@@ -6,9 +6,11 @@ them, shade the ground for archaeology (hillshade, multi-light, slope, local rel
 canopy height, sky-view factor, positive/negative openness, Red Relief Image Map), lay it over a street
 map or satellite imagery, and orbit it in 3D.
 
-The panel has two tabs: **Areas** (getting and managing data; the app opens here) and **Look** (2D/3D, relief
-style, surface, colours, the map underneath, and **Reset to defaults**). A line under the search box always says
-where you are and what you can do next, with links that do it.
+The panel follows Google's Material style (icons from [Lucide](https://lucide.dev), ISC licence, see
+`public/LICENSE-lucide.txt`). At the top, the **place name** opens your saved areas. Under it, two tabs:
+**🔍** (search, new areas, scouting; always the 2D map; the app opens here) and **3D** (available once an area is
+loaded; loading one lands here, in 3D, with 2D as the other view). A line under the tabs always says where you are
+and what you can do next, with links that do it. On phones the panel is a bottom sheet over the map.
 
 While you move around, the map shows the coarse global terrain (about 30 m). **Scouting** (Areas tab) loads the
 2 m LiDAR for everything on screen, bare earth only, only when you ask.
@@ -19,21 +21,27 @@ For full 50 cm detail, **+ New area** walks through three steps:
    squares); **Edit squares** adds or removes single squares with a tap. **Include trees** also downloads the
    "with trees" surface (twice the download); it is off by default. The download size is shown, with a warning
    when the area is bigger than this device handles comfortably.
-3. *Load*: progress; when it's done the Look tab opens.
+3. *Load*: progress; when it's done the 3D tab opens, in 3D.
 
-Saved areas are listed first. Tap a name to go there; ★ marks the one the app opens on. The ⋯ menu has Open in 3D,
+Your areas open from the place name. Tap one to go there (in 3D); ☆ marks the one the app opens on. The ⋮ menu has
 Rename, Change squares, **Add trees** / **Remove trees** (frees the space) and Delete (optionally with its data).
-With trees, Swipe and Canopy height work where an area with trees is in view; elsewhere Look offers to add them.
+With trees, Swipe and Canopy height work where an area with trees is in view; elsewhere the 3D tab offers to add them.
 
 The search box also takes coordinates in any common form: decimal degrees, degrees-minutes-seconds,
 hemisphere letters (N/S/E/W/O), Google Maps / OpenStreetMap / Apple Maps links, `geo:` links,
 PT-TM06 metres (EPSG:3763, the DGT grid) and UTM (with a zone, or zone 29N assumed).
 
-Hillshade has five times of day (dawn, morning, midday, afternoon, dusk) with the sun's direction,
-height and colours, or a custom light. **Colours**: the terrain colour tints the grey styles (and the time-of-day
-light); the background colour fills where there is no terrain, in 2D and behind the 3D model. Both are remembered. The gear button on the map holds place names, the pin, the area squares and relief opacity (each set
-separately in 2D and 3D; names and squares start off in 3D). Names are drawn flat at a fixed size, also in 3D.
-A north arrow turns with the 3D view; click it to face north.
+Relief styles: Hillshade, Multi-light, Elevation, Canopy height and Openness; **More styles** adds Slope, Local
+relief, Sky-view and Red relief. The light is set on a small tilted ground disc with north on it: drag the blue dot
+round its rim to turn the light, the sun along its arc to raise or lower it (arrow keys work too). In 3D the disc
+turns with the view, so north matches the screen. Dawn, morning, midday, afternoon and dusk move the sun there,
+with their colours.
+
+The **settings** button on the map (also in full screen) holds vertical exaggeration, relief opacity, the map
+underneath (none, streets, satellite), the **colours** (terrain: tints the grey styles and the time-of-day light;
+background: where there is no terrain, in 2D and behind the 3D model; both remembered), what shows on the map
+(place names, the pin, the area squares; each set separately in 2D and 3D), **Reset to defaults**, and storage.
+Names are drawn flat at a fixed size, also in 3D. A north arrow turns with the 3D view; click it to face north.
 **Madeira and Porto Santo** use the regional terrain models of DROTe (Região Autónoma da Madeira), 5–10 m,
 asked for tile by tile from its GeoServer (WCS) and kept; nothing to pin or download. The layers are found on the
 server's own list at start (`MADEIRA_GEOSERVER` to change the address). Check with `node local.mjs --test-madeira`.

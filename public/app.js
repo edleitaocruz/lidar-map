@@ -1,7 +1,12 @@
 // LIDAR map — front end. No libraries: a small Web Mercator tile engine, client-side relief
 // shading from raw elevation tiles, and a plain WebGL2 3D view.
 import { parseCoords, fmtCoords, couldSwap } from './coords.js';
+import { ico, hydrateIcons, iconPath, drawIcon } from './icons.js';
+hydrateIcons();
 const $ = s => document.querySelector(s);
+const MAPC = '#8ab4f8';   // areas, pin and drawing on the dark map (Google's blue for dark maps)
+/** Sets a button's words, keeping its icon (the words live in its <span> when it has an icon). */
+const lbl = (el, t) => { const sp = el.querySelector('span'); if (sp) sp.textContent = t; else el.textContent = t; };
 const qs = new URLSearchParams(location.search);
 const D2R = Math.PI / 180, R = 6378137, WORLD = 2 * Math.PI * R, HALF = Math.PI * R;
 
@@ -34,6 +39,10 @@ const LOOK = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5,
 const saved = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const S = { ...LOOK, q2: saved('lidar-2m') === '1', d3: false, swX: 0.5, tc: saved('lidar-tc') || LOOK.tc, bg: saved('lidar-bg') || LOOK.bg };
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) || 0);
+const MORE = ['slope', 'lrm', 'svf', 'rrim'];   // styles behind "More styles"
+let moreOpen = MORE.includes(S.mode);
+const SUN = { cx: 150, cy: 132, R: 118, K: 0.36, H: 100 };   // the sun control's drawing
+let sunDrag = null, sunYaw = null;
 // Place names and area squares have their own on/off in 2D and in 3D (off by default in 3D, for a clean model).
 Object.defineProperties(S, {
   labels: { get: () => (S.d3 ? S.lab3 : S.lab2), set: v => { if (S.d3) S.lab3 = v; else S.lab2 = v; } },
@@ -572,7 +581,7 @@ function labelItems(x0, y0, x1, y1, z) {
 function drawLabel(ctx, p, x, y, scale, boxes) {
   const [, , size] = PLACE_RANK[p.kind], fs = size * scale, special = p.kind === 'peak' || p.kind === 'archaeological_site' || p.kind === 'ruins';
   const label = p.kind === 'peak' && p.ele ? `${p.name} ${Math.round(p.ele)} m` : p.name;
-  ctx.font = `${p.kind === 'city' || p.kind === 'town' || p.kind === 'village' ? 700 : 600} ${fs}px Archivo, system-ui, sans-serif`;
+  ctx.font = `${p.kind === 'city' || p.kind === 'town' || p.kind === 'village' ? 700 : 600} ${fs}px Roboto, system-ui, sans-serif`;
   const w = ctx.measureText(label).width, ly = special ? y - fs * 0.9 : y, box = [x - w / 2 - 3, ly - fs * 0.6, x + w / 2 + 3, ly + fs * 0.6];
   if (boxes.some(b => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) return;
   boxes.push(box);
@@ -602,7 +611,7 @@ function drawLabels(ctx, cw, ch, wx0, wy0, ws, scale, boxes = []) {
 const pinLabel = (name, custom) => (!name ? '' : custom || /\b(area|área)$/i.test(name) ? name : `${name} area`);
 function drawPinName(ctx, x, y, name, boxes) {
   if (!name) return;
-  ctx.save(); ctx.font = '700 13px Archivo, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  ctx.save(); ctx.font = '700 13px Roboto, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
   const w = ctx.measureText(name).width; boxes && boxes.push([x - 12, y - 32, x + 16 + w, y - 10]);
   ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(12,26,28,0.9)'; ctx.strokeText(name, x + 14, y - 21);
   ctx.fillStyle = '#bfe9ee'; ctx.fillText(name, x + 14, y - 21); ctx.restore();
@@ -641,10 +650,10 @@ function paintOver() {
   const p = plan();
   if (p.right) {
     const x = S.swX * W;
-    cOver.fillStyle = '#4fb6c2'; cOver.fillRect(x - 1.5, 0, 3, H);
+    cOver.fillStyle = MAPC; cOver.fillRect(x - 1.5, 0, 3, H);
     cOver.beginPath(); cOver.arc(x, H / 2, 16, 0, 7); cOver.fill();
-    cOver.fillStyle = '#0c1a1c'; cOver.font = '600 13px Archivo,sans-serif'; cOver.textAlign = 'center'; cOver.textBaseline = 'middle'; cOver.fillText('⇆', x, H / 2 + 1);
-    cOver.textAlign = 'left'; cOver.textBaseline = 'alphabetic'; cOver.fillStyle = '#e9e4d8'; cOver.font = '600 12px Archivo,sans-serif';
+    drawIcon(cOver, 'arrow-left-right', x, H / 2, 16, '#0c1a1c', 2.4);
+    cOver.textAlign = 'left'; cOver.textBaseline = 'alphabetic'; cOver.fillStyle = '#e9e4d8'; cOver.font = '600 12px Roboto,sans-serif';
     if (x > 110) cOver.fillText('Bare earth', x - 82, H - 80);
     if (W - x > 90) cOver.fillText('With trees', x + 12, H - 80);
   }
@@ -769,8 +778,8 @@ const G3 = (() => {
     if (S.pin3 && p) {
       const mx = lonToX(p.lon), my = latToY(p.lat), a = ground(mx, my), b = ground(mx, my, reg.size * 0.035);
       if (a && b) {
-        x2.strokeStyle = '#4fb6c2'; x2.lineWidth = 2; x2.beginPath(); x2.moveTo(a[0], a[1]); x2.lineTo(b[0], b[1]); x2.stroke();
-        x2.fillStyle = '#4fb6c2'; x2.beginPath(); x2.arc(a[0], a[1], 3, 0, 7); x2.fill();
+        x2.strokeStyle = MAPC; x2.lineWidth = 2; x2.beginPath(); x2.moveTo(a[0], a[1]); x2.lineTo(b[0], b[1]); x2.stroke();
+        x2.fillStyle = MAPC; x2.beginPath(); x2.arc(a[0], a[1], 3, 0, 7); x2.fill();
         boxes.push([b[0] - 12, b[1] - 32, b[0] + 12, b[1] + 2]);
         pinAt = b;
       }
@@ -846,7 +855,7 @@ const G3 = (() => {
     cx.globalAlpha = S.base === 'none' ? 1 : S.op; cx.drawImage(rel, ...src, 0, 0, tw, th); cx.globalAlpha = 1;
     if (reg.polys && S.grid) {
       // Thin outline of each square on the model, so the 1 km sheets stay readable.
-      cx.strokeStyle = 'rgba(79,182,194,0.55)'; cx.lineWidth = Math.max(1, tw / 1600);
+      cx.strokeStyle = 'rgba(138,180,248,0.55)'; cx.lineWidth = Math.max(1, tw / 1600);
       for (const pg of reg.polys) { cx.beginPath(); pg.forEach(([mx, my], i) => { const x = (mx - wx0) / ws, y = (wy0 - my) / ws; i ? cx.lineTo(x, y) : cx.moveTo(x, y); }); cx.closePath(); cx.stroke(); }
     }
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -968,8 +977,8 @@ function q2Ui() {
   if (!src) return;
   const [wk, hk] = screenKm(), est = Math.ceil(wk + 1) * Math.ceil(hk + 1);
   if (!src.ready) { btn.disabled = true; hint.textContent = src.message || 'The detailed data is not available right now.'; return; }
-  if (preparing) { btn.disabled = true; btn.textContent = 'Listing the sheets…'; hint.textContent = ''; return; }
-  btn.textContent = 'Load 2 m terrain for this screen'; $('#q2on').checked = S.q2;
+  if (preparing) { btn.disabled = true; lbl(btn, 'Listing the sheets…'); hint.textContent = ''; return; }
+  lbl(btn, 'Load 2 m terrain for this screen'); $('#q2on').checked = S.q2;
   if (est > MAX_2M) { btn.disabled = true; hint.textContent = `This screen covers about ${Math.round(wk * hk)} km² (${est} sheets). Zoom in until it's under ${MAX_2M} sheets.`; return; }
   btn.disabled = false;
   hint.textContent = viewTotal ? '' : q2 ? `Last request: ${q2.n} sheets, ${q2.stored} already stored${q2.queued ? `, ${q2.queued} downloaded` : ''}.` : `About ${est} sheets of 1 km for this screen, roughly ${Math.max(1, Math.round(est * 3 / 60))} min the first time. Stored after that.`;
@@ -1150,7 +1159,7 @@ async function loadArea() {
   const sm = areaSummary(); if (!sm || !AR.pin) return;
   const d = AR.data, id = AR.id || (AR.id = 'a' + Date.now().toString(36));
   AR.editing = false; AR.pinning = false;
-  if (!AR.name) { $('#areaLoad').disabled = true; $('#areaLoad').textContent = 'Naming the area…'; AR.name = await pinName(); }
+  if (!AR.name) { $('#areaLoad').disabled = true; lbl($('#areaLoad'), 'Naming the area…'); AR.name = await pinName(); }
   // Nearest the pin first.
   const units = [...d.cells].sort((x, y) => (x.di ** 2 + x.dj ** 2) - (y.di ** 2 + y.dj ** 2))
     .flatMap(c => c.units.filter(u => wantUnit(u) && !u.stored && !inFlight.has(unitKey(u))).map(u => ({ coll: u.coll, num: u.num, area: id, src: d.src, cell: c })));
@@ -1204,7 +1213,7 @@ function areaSheetDone(u, ok) {
   if (p && p.done >= p.total) {
     setTimeout(refreshAreas, 300);
     // Everything is in: the natural next step is looking at it.
-    if (!p.failed && AR.id === u.area) { AR.making = false; showTab('look'); }
+    if (!p.failed && AR.id === u.area) { AR.making = false; showTab('look'); if (!S.d3) $('#d3').click(); }
   }
 }
 
@@ -1253,9 +1262,11 @@ function area3d() {
 
 /** The pin symbol with its point at x, y. */
 function drawPinHead(ctx, x, y) {
-  ctx.save(); ctx.fillStyle = '#4fb6c2'; ctx.strokeStyle = '#0c1a1c'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(x, y); ctx.bezierCurveTo(x - 4, y - 9, x - 10, y - 12, x - 10, y - 20); ctx.arc(x, y - 20, 10, Math.PI, 0); ctx.bezierCurveTo(x + 10, y - 12, x + 4, y - 9, x, y); ctx.closePath();
-  ctx.fill(); ctx.stroke(); ctx.fillStyle = '#0c1a1c'; ctx.beginPath(); ctx.arc(x, y - 20, 3.5, 0, 7); ctx.fill(); ctx.restore();
+  // Lucide "map-pin", filled, its point (12, 22) on x, y.
+  const k = 1.5; ctx.save(); ctx.translate(x - 12 * k, y - 22 * k); ctx.scale(k, k);
+  const body = new Path2D('M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0');
+  ctx.fillStyle = '#1a73e8'; ctx.fill(body); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; ctx.stroke(body);
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(12, 10, 3, 0, 7); ctx.fill(); ctx.restore();
 }
 
 /** Draws saved areas and the current pin's squares on the 2D overlay. */
@@ -1269,8 +1280,8 @@ function drawAreas(ctx) {
     if (a.id === AR.id && AR.pin) continue;
     for (const c of a.cells) {
       if (!c.n) continue;
-      poly(c.ring); fill('79,182,194', c.s >= c.n ? 0.16 : 0.07);
-      ctx.strokeStyle = 'rgba(79,182,194,0.55)'; ctx.lineWidth = 1; ctx.stroke();
+      poly(c.ring); fill('138,180,248', c.s >= c.n ? 0.16 : 0.07);
+      ctx.strokeStyle = 'rgba(138,180,248,0.55)'; ctx.lineWidth = 1; ctx.stroke();
     }
   }
   if (AR.pin && AR.data && S.grid) {
@@ -1279,29 +1290,29 @@ function drawAreas(ctx) {
       poly(c.ring);
       const us = c.units.filter(wantUnit), n = us.length, st = us.filter(u => u.stored).length, busy = us.some(u => !u.stored && (inFlight.has(unitKey(u)) || areaQ.some(q => unitKey(q) === unitKey(u))));
       if (!c.units.length) { ctx.fillStyle = 'rgba(120,120,120,0.38)'; ctx.fill(); continue; }
-      if (st === n) fill('79,182,194', 0.30);
+      if (st === n) fill('138,180,248', 0.30);
       else if (busy) { ctx.fillStyle = us.some(u => inFlight.has(unitKey(u))) ? 'rgba(230,167,90,0.34)' : 'rgba(230,167,90,0.14)'; ctx.fill(); }
-      else if (st) fill('79,182,194', 0.15);
+      else if (st) fill('138,180,248', 0.15);
       ctx.setLineDash(st === n ? [] : [6, 4]);
-      ctx.strokeStyle = st === n ? (fillK ? '#4fb6c2' : 'rgba(79,182,194,0.6)') : over ? '#e6a75a' : 'rgba(255,255,255,0.9)'; ctx.lineWidth = st === n && !fillK ? 1 : 1.6; ctx.stroke();
+      ctx.strokeStyle = st === n ? (fillK ? MAPC : 'rgba(138,180,248,0.6)') : over ? '#e6a75a' : 'rgba(255,255,255,0.9)'; ctx.lineWidth = st === n && !fillK ? 1 : 1.6; ctx.stroke();
     }
     ctx.setLineDash([]);
   }
   const taken = [];
   if (AR.pin && AR.shape && !AR.drawing && S.grid) {
     // The drawn outline over its squares.
-    ctx.save(); ctx.setLineDash([8, 5]); ctx.lineWidth = 2; ctx.strokeStyle = '#4fb6c2'; ctx.beginPath();
+    ctx.save(); ctx.setLineDash([8, 5]); ctx.lineWidth = 2; ctx.strokeStyle = MAPC; ctx.beginPath();
     AR.shape.forEach(([mx, my], i) => { const [x, y] = toScr(mx, my); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); ctx.stroke(); ctx.restore();
   }
   if (AR.drawing) {
     const d = AR.drawing, P = d.pts.map(p => toScr(p[0], p[1]));
-    ctx.save(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#4fb6c2'; ctx.fillStyle = 'rgba(79,182,194,0.14)';
+    ctx.save(); ctx.lineWidth = 2.5; ctx.strokeStyle = MAPC; ctx.fillStyle = 'rgba(138,180,248,0.14)';
     if (P.length) {
       ctx.beginPath(); P.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       if (d.hover) { const h = toScr(d.hover[0], d.hover[1]); ctx.lineTo(h[0], h[1]); }
       if (P.length >= 3) { ctx.closePath(); ctx.fill(); }
       ctx.stroke();
-      P.forEach(([x, y], i) => { ctx.beginPath(); ctx.arc(x, y, i === 0 && P.length >= 3 ? 7 : 4.5, 0, 7); ctx.fillStyle = i === 0 ? '#4fb6c2' : '#fff'; ctx.fill(); ctx.strokeStyle = '#0c1a1c'; ctx.lineWidth = 1.5; ctx.stroke(); });
+      P.forEach(([x, y], i) => { ctx.beginPath(); ctx.arc(x, y, i === 0 && P.length >= 3 ? 7 : 4.5, 0, 7); ctx.fillStyle = i === 0 ? MAPC : '#fff'; ctx.fill(); ctx.strokeStyle = '#0c1a1c'; ctx.lineWidth = 1.5; ctx.stroke(); });
     }
     ctx.restore();
   }
@@ -1331,16 +1342,16 @@ function areaUi() {
   $('#newTitle').textContent = AR.title || 'New area';
   ['st1', 'st2', 'st3'].forEach((id, i) => { const el = $('#' + id); el.className = i + 1 < step ? 'done' : i + 1 === step ? 'now' : ''; el.toggleAttribute('aria-current', i + 1 === step); });
   $('#step1').hidden = step !== 1; $('#step2').hidden = step !== 2; $('#step3').hidden = step !== 3;
-  $('#pinBtn').setAttribute('aria-pressed', AR.pinning); $('#pinBtn').textContent = AR.pinning ? 'Tap the map… (cancel)' : 'Drop a pin';
-  $('#drawBtn').setAttribute('aria-pressed', !!AR.drawing); $('#drawBtn').textContent = AR.drawing ? 'Drawing… (cancel)' : 'Draw a shape'; $('#pinBtn').disabled = $('#drawBtn').disabled = !can;
+  $('#pinBtn').setAttribute('aria-pressed', AR.pinning); lbl($('#pinBtn'), AR.pinning ? 'Tap the map… (cancel)' : 'Drop a pin');
+  $('#drawBtn').setAttribute('aria-pressed', !!AR.drawing); lbl($('#drawBtn'), AR.drawing ? 'Drawing… (cancel)' : 'Draw a shape'); $('#pinBtn').disabled = $('#drawBtn').disabled = !can;
   $('#treesOn').checked = AR.trees;
   if (step === 2) {
     const sm = areaSummary(), k = AR.rings, side = 2 * k + 1, cellsMode = AR.mode === 'cells';
     $('#ringsRow').hidden = cellsMode; $('#shapeRow').hidden = !cellsMode;
     if (cellsMode) { $('#shapeTxt').textContent = sm ? `${sm.cells} square${sm.cells === 1 ? '' : 's'}` : 'Checking…'; $('#shapeSub').textContent = AR.shape ? 'from your shape' : 'chosen squares'; }
-    $('#editBtn').setAttribute('aria-pressed', AR.editing); $('#editBtn').textContent = AR.editing ? 'Done editing' : 'Edit squares';
+    $('#editBtn').setAttribute('aria-pressed', AR.editing); lbl($('#editBtn'), AR.editing ? 'Done editing' : 'Edit squares');
     $('#areaMove').hidden = cellsMode; $('#redrawBtn').hidden = !cellsMode;
-    $('#areaMove').setAttribute('aria-pressed', AR.pinning); $('#areaMove').textContent = AR.pinning ? 'Tap the map…' : 'Move pin';
+    $('#areaMove').setAttribute('aria-pressed', AR.pinning); lbl($('#areaMove'), AR.pinning ? 'Tap the map…' : 'Move pin');
     $('#ringLess').disabled = k <= 0; $('#ringMore').disabled = k >= (AR.data?.maxRings ?? 8);
     $('#ringTxt').textContent = sm ? `${sm.cells} square${sm.cells > 1 ? 's' : ''}` : k ? 'Checking…' : '1 square';
     $('#ringSub').textContent = k ? `about ${side} km across · ring ${k}` : '1 × 1 km · press + to grow';
@@ -1366,7 +1377,7 @@ function areaUi() {
     // A saved area that changed only in name or nothing at all still gets saved (its squares may have changed).
     const changed = savedOne && sm && (sm.cells !== savedOne.cells.length);
     $('#areaLoad').disabled = !(canLoad || changed) || AR.checking;
-    $('#areaLoad').textContent = canLoad ? (sm.stored ? 'Load the rest' : 'Load this area') : changed ? 'Save the squares' : sm && sm.withData ? 'Already loaded' : 'Load this area';
+    lbl($('#areaLoad'), canLoad ? (sm.stored ? 'Load the rest' : 'Load this area') : changed ? 'Save the squares' : sm && sm.withData ? 'Already loaded' : 'Load this area');
   }
   if (step === 3) { $('#areaDlText').textContent = `Downloading ${prog.done + 1} of ${prog.total} sheets${prog.failed ? ` · ${prog.failed} failed` : ''}. About ${Math.round(5 + (AR.data?.mbPerSheet || 10) / 2)} s each.`; $('#areaDlBar').style.width = (prog.done / prog.total * 100) + '%'; }
 
@@ -1378,12 +1389,11 @@ function areaUi() {
     const st = p && p.done < p.total ? `downloading ${p.done} of ${p.total}` : a.stored >= a.total ? 'stored' : `${a.stored} of ${a.total} sheets stored`;
     const mb = Math.round(a.ownTrees * ((AR.data && AR.data.mbPerSheet) || 10));
     const menu = !open ? '' : `<div class="menu">
-      <button data-a3="${esc(a.id)}">Open in 3D</button>
-      <button data-ren="${esc(a.id)}">Rename</button>
-      <button data-edit="${esc(a.id)}">Change squares</button>
-      ${a.trees ? `<button data-drop="${esc(a.id)}"${dropAsk === a.id ? ' class="danger"' : ''}>${dropAsk === a.id ? `Tap again: remove trees${a.ownTrees ? ` (frees ≈ ${mbText(mb)})` : ''}` : 'Remove trees'}</button>` : `<button data-trees="${esc(a.id)}">Add trees</button>`}
-      <button data-del="${esc(a.id)}" class="danger">Delete…</button></div>`;
-    return `<li${open ? ' class="open"' : ''}><button class="go" data-go="${esc(a.id)}"><b>${esc(a.name)}</b><small>${home ? 'opens here · ' : ''}${squares} square${squares === 1 ? '' : 's'} · ${a.trees ? 'with trees' : 'bare earth'} · ${st}</small></button><button class="sm star" data-home="${esc(a.id)}" aria-pressed="${home}" aria-label="${home ? 'Stop opening the app on' : 'Open the app on'} ${esc(a.name)}" title="${home ? 'The app opens here. Click to undo.' : 'Open the app here'}">${home ? '★' : '☆'}</button><button class="sm more" data-menu="${esc(a.id)}" aria-expanded="${open}" aria-label="More for ${esc(a.name)}">⋯</button>${menu}</li>`;
+      <button data-ren="${esc(a.id)}">${ico('pencil', 18)}Rename</button>
+      <button data-edit="${esc(a.id)}">${ico('grid-2x2', 18)}Change squares</button>
+      ${a.trees ? `<button data-drop="${esc(a.id)}"${dropAsk === a.id ? ' class="danger"' : ''}>${ico('trees', 18)}${dropAsk === a.id ? `Tap again: remove trees${a.ownTrees ? ` (frees ≈ ${mbText(mb)})` : ''}` : 'Remove trees'}</button>` : `<button data-trees="${esc(a.id)}">${ico('trees', 18)}Add trees</button>`}
+      <button data-del="${esc(a.id)}" class="danger">${ico('trash-2', 18)}Delete…</button></div>`;
+    return `<li${open ? ' class="open"' : ''}><button class="go" data-go="${esc(a.id)}"><b>${esc(a.name)}</b><small>${home ? 'opens here · ' : ''}${squares} square${squares === 1 ? '' : 's'} · ${a.trees ? 'with trees' : 'bare earth'} · ${st}</small></button><button class="sm star" data-home="${esc(a.id)}" aria-pressed="${home}" aria-label="${home ? 'Stop opening the app on' : 'Open the app on'} ${esc(a.name)}" title="${home ? 'The app opens here. Click to undo.' : 'Open the app here'}">${ico('star', 20, home ? 'fill' : '')}</button><button class="sm more" data-menu="${esc(a.id)}" aria-expanded="${open}" aria-label="More for ${esc(a.name)}">${ico('ellipsis-vertical', 20)}</button>${menu}</li>`;
   }).join('');
   $('#budgetHint').textContent = `This device: about ${BUDGET.squares} squares comfortably${BUDGET.reported ? '' : BUDGET.phone ? ' (a cautious guess: this browser does not report its memory)' : ' (estimated: this browser does not report its memory)'}.`;
 }
@@ -1587,15 +1597,15 @@ function nextUi() {
     t = !sm ? 'Step 2: checking what DGT has here…'
       : btn.disabled && sm.withData && !sm.busy ? `Step 2: these ${sm.cells} square${sm.cells === 1 ? ' is' : 's are'} already loaded. Add squares (+, Edit squares${AR.trees ? '' : ', or Include trees'}) to load more, or <b>Cancel</b>.`
       : btn.disabled && !sm.withData ? 'Step 2: DGT has no 50 cm data in these squares. Move the pin or choose other squares.'
-      : `Step 2: ${sm.cells} square${sm.cells === 1 ? '' : 's'}${sm.todo.length ? `, about ${mbText(sm.mb)} to download` : ''}. Adjust, then press <b>${esc(btn.textContent)}</b>.`;
+      : `Step 2: ${sm.cells} square${sm.cells === 1 ? '' : 's'}${sm.todo.length ? `, about ${mbText(sm.mb)} to download` : ''}. Adjust, then press <b>${esc(btn.textContent.trim())}</b>.`;
   }
   else if (loadingArea) t = `Loading “${esc(loadingArea.name)}”: ${loadingArea.done} of ${loadingArea.total} sheets done. You can keep looking around.`;
   else if (viewTotal) t = `Loading 2 m terrain: ${viewDone} of ${viewTotal} sheets.`;
-  else if (S.d3) t = `3D: drag to orbit, right-drag to pan, scroll to zoom. ${tab !== 'look' ? act('look', 'Change the look') : act('2d', 'Back to 2D')}`;
+  else if (S.d3) t = `3D: drag to orbit, right-drag to pan, scroll to zoom. ${tab !== 'look' ? act('look', 'Open the 3D tab') : act('2d', 'Switch to 2D')}`;
   else if (!detail) t = 'No detailed survey here: only coarse global terrain (about 30 m).';
   else if (!detail.ready) { t = esc(detail.message || 'The detailed data is not available right now.'); cls = 'warn'; }
   else if (!detail.areas) t = `${esc(detail.name)} shows directly here, at ${esc(detail.resolution)}. ${act('3d', 'See it in 3D')}`;
-  else if (areaInView() && detailUsable()) { const a = areaHere(); t = `${a ? `“${esc(a.name)}” is ready.` : 'Detailed terrain in view.'} ${act('3d', 'See it in 3D')} ${tab !== 'look' ? act('look', 'Change the look') : ''}`; }
+  else if (areaInView() && detailUsable()) { const a = areaHere(); t = `${a ? `“${esc(a.name)}” is ready.` : 'Detailed terrain in view.'} ${act('3d', 'See it in 3D')}`; }
   else if (areaInView()) t = `Zoom in to see your area at 50 cm.`;
   else if (S.q2 && detailUsable()) t = `Scouting at 2 m. ${act('new', 'New area')} to get 50 cm here.`;
   else t = `No detailed data on screen. ${act('new', 'New area')} for 50 cm, ${areas.length ? 'open one of your areas, ' : ''}or ${act('scout', 'scout at 2 m')}.`;
@@ -1620,19 +1630,26 @@ function ui() {
   else why = 'Only coarse global terrain (about 30 m) here. It can’t separate trees from bare ground, so <b>With trees</b>, <b>Swipe</b> and <b>Canopy height</b> are off.';
   $('#surfHint').innerHTML = why;
   const ah = !both && detailUsable() && detail.areas && detail.surfaces.includes('dsm') && areaHere();
-  $('#addTrees').hidden = !(ah && !ah.trees && (areaInView() || S.d3)); if (ah) $('#addTrees').textContent = `Add trees to “${ah.name}”`;
+  $('#addTrees').hidden = !(ah && !ah.trees && (areaInView() || S.d3)); if (ah) lbl($('#addTrees'), `Add trees to “${ah.name}”`);
   const r3 = S.d3 && G3.region();
   $('#d3Hint').textContent = `${r3 && r3.polys ? `3D shows the area “${r3.name}”.` : '3D shows what was on screen. Open one of your areas to see just that area.'} Drag to orbit, right-drag or Shift-drag to pan, scroll or pinch to zoom. The N arrow faces north.`;
   $('#d2').setAttribute('aria-pressed', !S.d3); $('#d3').setAttribute('aria-pressed', S.d3); $('#d3Hint').hidden = !S.d3;
   $('#tc').value = S.tc; $('#bgc').value = S.bg; $('#stage').style.background = S.bg;
+  const c3 = can3D(); $('#tab-look').disabled = !c3; $('#tab-look').title = c3 ? 'Look at the terrain in 3D' : 'Load an area first: 3D shows your detailed areas';
+  if (MORE.includes(p.mode)) moreOpen = true;
+  $('#modesMore').hidden = !moreOpen; $('#moreStyles').setAttribute('aria-expanded', moreOpen); lbl($('#moreStyles'), moreOpen ? 'Fewer styles' : 'More styles');
+  $('#moreStyles').hidden = MORE.includes(p.mode);
+  $('#dimLbl').textContent = S.d3 ? '(3D view)' : '(2D map)';
   $('#tcHint').textContent = ['elev', 'lrm', 'rrim'].includes(p.mode) ? 'not used by this style (it has its own colours)' : p.mode === 'chm' ? 'ground without trees' : 'lit ground';
   document.querySelectorAll('[data-base]').forEach(b => b.setAttribute('aria-pressed', b.dataset.base === S.base));
   document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === p.mode || (b.dataset.m === 'chm' && S.mode === 'chm' && p.mode === 'chm')));
   $('#modeHint').textContent = HINTS[p.mode];
   document.querySelectorAll('[data-for]').forEach(el => el.classList.toggle('off', !el.dataset.for.split(' ').includes(p.mode)));
   document.querySelectorAll('#lights button').forEach(b => b.setAttribute('aria-pressed', S.light === b.dataset.l));
-  $('#lightHint').textContent = S.light === 'custom' ? 'Pick a time of day (click again to unselect), or set the light yourself below. Light from the north-west (the default) reads best seen from above.'
-    : `${S.light[0].toUpperCase() + S.light.slice(1)} sun from ${S.az}°, ${S.alt}° high${S.mode === 'hs' ? ', in its colours' : ''}. Seen from above, light from the south can make hollows look like bumps; in 3D it looks natural.`;
+  const dir = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(S.az / 45) % 8];
+  $('#lightHint').textContent = S.light === 'custom' ? `Light from the ${dir} (${S.az}°), sun ${S.alt}° high. Drag the blue dot to turn it, the sun to raise or lower it, or pick a time of day.`
+    : `${S.light[0].toUpperCase() + S.light.slice(1)}: light from the ${dir}, sun ${S.alt}° high${S.mode === 'hs' ? ', in its colours' : ''}. Click it again to go back to your own light.`;
+  sunUi();
   $('#opPos').setAttribute('aria-pressed', S.opn === 'pos'); $('#opNeg').setAttribute('aria-pressed', S.opn === 'neg'); $('#hrO').textContent = S.hr + ' m'; $('#depO').textContent = S.dep ? S.dep + '%' : 'off';
   $('#azO').textContent = S.az + '°'; $('#altO').textContent = S.alt + '°'; $('#exO').textContent = S.ex + '×'; $('#rO').textContent = S.r + ' m'; $('#rgO').textContent = '±' + S.rg + ' m';
   $('#opO').textContent = Math.round(S.op * 100) + '%'; $('#op').value = S.op;
@@ -1647,8 +1664,8 @@ function ui() {
   const dl = $('#dl'); dl.hidden = !viewTotal;
   if (viewTotal) { $('#dlText').textContent = `Loading the 2 m terrain: ${viewDone} of ${viewTotal} sheets. Stored after this, so you can move around meanwhile.`; $('#dlBar').style.width = (viewDone / viewTotal * 100) + '%'; }
   areaUi(); q2Ui(); nextUi();
-  const lbl = p.mode === 'chm' ? 'Canopy height' : p.right ? 'Swipe: bare earth | with trees' : p.main === 'g' ? 'Global terrain ≈30 m' : p.main === 'dsm' ? 'With trees' : 'Bare earth';
-  $('#badge').innerHTML = `<b>${esc(lbl)}</b>${p.mode === 'chm' ? '' : ` · ${esc(document.querySelector(`#modes [data-m=${p.mode}]`).textContent)}`}${S.d3 ? ' · 3D' : ''}`;
+  const surfName = p.mode === 'chm' ? 'Canopy height' : p.right ? 'Swipe: bare earth | with trees' : p.main === 'g' ? 'Global terrain ≈30 m' : p.main === 'dsm' ? 'With trees' : 'Bare earth';
+  $('#badge').innerHTML = `<b>${esc(surfName)}</b>${p.mode === 'chm' ? '' : ` · ${esc(document.querySelector(`#modes [data-m=${p.mode}]`).textContent)}`}${S.d3 ? ' · 3D' : ''}`;
   const attr = [CFG.bases[S.base]?.attr, S.labels && S.base !== 'map' ? CFG.labels.attr : null, detailUsable() ? detail.attribution : null, CFG.global.attribution].filter(Boolean);
   $('#labels').checked = S.labels;
   $('#attrib').textContent = attr.join(' · ');
@@ -1684,11 +1701,11 @@ async function storageUi() {
   $('#clean50').disabled = !sto.unused50.count; $('#clean2m').disabled = !sto.m2.count;
 }
 async function clean(kind, btn) {
-  const old = btn.textContent; btn.disabled = true; btn.textContent = 'Deleting…';
+  const old = btn.textContent.trim(); btn.disabled = true; lbl(btn, 'Deleting…');
   const keep = AR.data ? AR.data.cells.flatMap(c => c.units.map(u => ({ coll: u.coll, num: u.num }))) : [];
   const r = await fetch(`/api/storage?src=${(detail || lastDetail)?.id || 'pt-dgt'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clean: kind, keep }) }).then(r => r.json()).catch(() => ({}));
-  btn.textContent = r.ok ? `Deleted ${r.deleted} sheet${r.deleted === 1 ? '' : 's'}, ${fmtBytes(r.freed)} freed` : 'Could not delete';
-  setTimeout(() => { btn.textContent = old; storageUi(); }, 2500);
+  lbl(btn, r.ok ? `Deleted ${r.deleted} sheet${r.deleted === 1 ? '' : 's'}, ${fmtBytes(r.freed)} freed` : 'Could not delete');
+  setTimeout(() => { lbl(btn, old); storageUi(); }, 2500);
   if (r.deleted) { tiles.clear(); q2 = null; if (AR.pin) fetchArea(); draw(); }
 }
 $('#clean50').onclick = e => clean('unused50', e.currentTarget);
@@ -1721,13 +1738,84 @@ document.addEventListener('pointerdown', () => { if (!$('#settings').hidden) set
 /* North arrow: points north in 2D; in 3D it turns with the view, and a click faces north. */
 function northUi() {
   const a = S.d3 ? G3.yaw() : 0;
-  $('#north svg').style.transform = `rotate(${a}rad)`;
+  $('#north .nwrap').style.transform = `rotate(${a}rad)`; if (S.d3) sunUi();
   $('#north').title = S.d3 ? 'North · click to face north' : 'North';
 }
 $('#north').onclick = () => { if (S.d3) G3.faceNorth(); };
 
+/* Your areas: the place name opens them. */
+function setAreasMenu(open) {
+  $('#areasMenu').hidden = !open; $('#placeBtn').setAttribute('aria-expanded', open);
+  if (!open) { menuOpen = null; dropAsk = null; } ui();
+}
+$('#placeBtn').onclick = e => { e.stopPropagation(); setAreasMenu($('#areasMenu').hidden); };
+$('#areasMenu').addEventListener('pointerdown', e => e.stopPropagation());
+document.addEventListener('pointerdown', e => { if (!$('#areasMenu').hidden && !e.target.closest('#placeBtn')) setAreasMenu(false); });
+$('#menuNew').onclick = () => { setAreasMenu(false); newArea(); };
+
+/* More styles */
+$('#moreStyles').onclick = () => { moreOpen = !moreOpen; ui(); };
+
+/* The sun: a tilted ground disc with north on it. Drag the blue dot round the rim to turn the light,
+   the sun along the arc to raise or lower it. The disc turns with the 3D view, so north matches the screen. */
+function sunPt(az, el, rad = SUN.R) {
+  const a = (az * D2R) + (S.d3 ? G3.yaw() : 0), e = el * D2R;
+  return [SUN.cx + rad * Math.cos(e) * Math.sin(a), SUN.cy - rad * Math.cos(e) * Math.cos(a) * SUN.K - SUN.H * Math.sin(e) * rad / SUN.R];
+}
+function sunUi() {
+  const svg = $('#sunCtl'); if (!svg || svg.closest('[hidden]') || svg.parentElement.classList.contains('off')) return;
+  const yaw = S.d3 ? G3.yaw() : 0;
+  if (sunYaw === `${yaw}|${S.az}|${S.alt}` && svg.firstChild) return; sunYaw = `${yaw}|${S.az}|${S.alt}`;
+  let arc = '';
+  for (let e = 0; e <= 180; e += 5) { const [x, y] = e <= 90 ? sunPt(S.az, e) : sunPt(S.az + 180, 180 - e); arc += (e ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }
+  const [sx, sy] = sunPt(S.az, S.alt), [fx, fy] = sunPt(S.az, 0), [nx, ny] = sunPt(0, 0, SUN.R + 12), [n0x, n0y] = sunPt(0, 0, SUN.R * 0.55);
+  const shl = Math.min(SUN.R * 0.9, SUN.R * 0.35 / Math.tan(Math.max(5, S.alt) * D2R) * 0.6), [ox, oy] = sunPt(S.az + 180, 0, shl);
+  svg.innerHTML = `<ellipse cx="${SUN.cx}" cy="${SUN.cy}" rx="${SUN.R}" ry="${SUN.R * SUN.K}" class="disc"/>
+    <ellipse cx="${SUN.cx}" cy="${SUN.cy}" rx="${SUN.R}" ry="${SUN.R * SUN.K}" class="rim" data-h="az"/>
+    <line x1="${SUN.cx}" y1="${SUN.cy}" x2="${n0x}" y2="${n0y}" class="nline"/>
+    <text x="${nx}" y="${ny + 4}" class="nlab">N</text>
+    <path d="${arc}" class="arc"/>
+    <line x1="${SUN.cx}" y1="${SUN.cy}" x2="${ox}" y2="${oy}" class="shadow"/>
+    <line x1="${sx}" y1="${sy}" x2="${SUN.cx}" y2="${SUN.cy}" class="beam"/>
+    <circle cx="${SUN.cx}" cy="${SUN.cy}" r="3" class="centre"/>
+    <circle cx="${fx}" cy="${fy}" r="9" class="foot" data-h="az"/>
+    <g transform="translate(${sx - 13},${sy - 13})" class="sun" data-h="el"><circle cx="13" cy="13" r="15" class="sunbg"/><g transform="translate(1,1)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ico('sun', 24).replace(/^<svg[^>]*>|<\/svg>$/g, '')}</g></g>`;
+  svg.setAttribute('aria-valuetext', `Light from ${Math.round(S.az)} degrees, sun ${Math.round(S.alt)} degrees high`);
+}
+function sunSet(az, alt, done) {
+  S.az = Math.round(((az % 360) + 360) % 360); S.alt = Math.round(clamp(alt, 5, 75)); S.light = 'custom';
+  ownLight = { az: S.az, alt: S.alt }; $('#az').value = S.az; $('#alt').value = S.alt;
+  if (done) after(); else { ui(); if (!S.d3) draw(); }
+}
+{
+  const svg = $('#sunCtl');
+  const pt = e => { const b = svg.getBoundingClientRect(), k = 300 / b.width; return [(e.clientX - b.left) * k, (e.clientY - b.top) * k]; };
+  svg.addEventListener('pointerdown', e => {
+    const h = e.target.closest('[data-h]'); if (!h) return;
+    sunDrag = h.dataset.h; svg.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  svg.addEventListener('pointermove', e => {
+    if (!sunDrag) return; const [x, y] = pt(e);
+    if (sunDrag === 'az') sunSet(Math.atan2(x - SUN.cx, -(y - SUN.cy) / SUN.K) / D2R - (S.d3 ? G3.yaw() / D2R : 0), S.alt);
+    else { let best = S.alt, bd = 1e9; for (let t = 5; t <= 75; t++) { const [qx, qy] = sunPt(S.az, t), d = (qx - x) ** 2 + (qy - y) ** 2; if (d < bd) { bd = d; best = t; } } sunSet(S.az, best); }
+  });
+  const end = () => { if (sunDrag) { sunDrag = null; after(); } };
+  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+  svg.addEventListener('keydown', e => {
+    const k = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, 2], ArrowDown: [0, -2] }[e.key]; if (!k) return;
+    e.preventDefault(); sunSet(S.az + k[0], S.alt + k[1], true);
+  });
+}
+
+/* Settings sheet: close button; full screen icon */
+$('#setClose').onclick = () => setSettings(false);
+document.addEventListener('fullscreenchange', () => { $('#fs').innerHTML = ico(document.fullscreenElement ? 'minimize' : 'maximize', 20); });
+
 /* Tabs */
+/** Something detailed to look at in 3D: one of your areas with data, or a source shown directly. */
+const can3D = () => areas.some(a => a.stored > 0) || !!(AR.data && AR.data.cells.some(c => c.units.some(u => u.stored))) || !!(detailUsable() && !detail.areas);
 function showTab(t) {
+  if (t === 'look' && !can3D()) t = 'area';
   document.querySelectorAll('.tabs [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
   document.querySelectorAll('.panel').forEach(p => (p.hidden = p.id !== 'p-' + t));
   try { localStorage.setItem('lidar-tab', t); } catch {}
@@ -1735,7 +1823,15 @@ function showTab(t) {
   if (t === 'area' && S.d3) $('#d2').click();
   nextUi();
 }
-document.querySelectorAll('.tabs [data-tab]').forEach(b => b.onclick = () => { showTab(b.dataset.tab); $('#tray').scrollTop = 0; });
+document.querySelectorAll('.tabs [data-tab]').forEach(b => b.onclick = () => {
+  if (b.dataset.tab === 'look') {
+    if (!can3D()) return;
+    // Not over an area: go to the one you were on, or the landing one, then 3D.
+    if (!areaHere() && !(detailUsable() && !detail.areas)) { const a = areas.find(x => x.id === AR.id && x.stored) || areas.find(x => x.id === landing && x.stored) || areas.find(x => x.stored); if (a) openArea(a); }
+    showTab('look'); $('#tray').scrollTop = 0; if (!S.d3) setTimeout(() => $('#d3').click(), areaHere() ? 0 : 400); return;
+  }
+  showTab(b.dataset.tab); $('#tray').scrollTop = 0;
+});
 $('.tabs').addEventListener('keydown', e => {
   const tabs = [...document.querySelectorAll('.tabs [data-tab]')], i = tabs.indexOf(document.activeElement);
   if (i < 0 || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
@@ -1809,8 +1905,8 @@ $('#areaList').onclick = async e => {
   if (d.menu) { menuOpen = menuOpen === a.id ? null : a.id; dropAsk = null; return ui(); }
   if (!d.drop) dropAsk = null;
   if (d.ren) { menuOpen = null; ui(); return renameArea(a, [...$('#areaList').children].find(li => li.querySelector(`[data-go="${CSS.escape(a.id)}"]`))); }
-  if (d.edit) { menuOpen = null; if (S.d3) S.d3 = false; openArea(a); AR.making = true; AR.title = `Change “${a.name}”`; showTab('area'); return ui(); }
-  if (d.trees) { menuOpen = null; return addTrees(a); }
+  if (d.edit) { menuOpen = null; setAreasMenu(false); if (S.d3) S.d3 = false; openArea(a); AR.making = true; AR.title = `Change “${a.name}”`; showTab('area'); return ui(); }
+  if (d.trees) { menuOpen = null; setAreasMenu(false); showTab('area'); return addTrees(a); }
   if (d.drop) {
     if (dropAsk !== a.id) { dropAsk = a.id; return ui(); }
     dropAsk = null; menuOpen = null; b.disabled = true; b.textContent = 'Removing trees…';
@@ -1843,10 +1939,9 @@ $('#areaList').onclick = async e => {
     if (!r.ok) alertNote('Could not remove the area. Is the app still running in Terminal?');
     return refreshAreas();
   }
-  menuOpen = null;
+  menuOpen = null; setAreasMenu(false);
   openArea(a);
-  if (a.total && a.stored >= a.total) showTab('look');
-  if (d.a3) setTimeout(() => $('#d3').click(), 400);
+  if (a.stored > 0) { showTab('look'); setTimeout(() => { if (!S.d3) $('#d3').click(); }, 400); }
 };
 for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op', 'hr', 'dep']) {
   const el = $('#' + id);
@@ -1867,7 +1962,7 @@ $('#resetLook').onclick = () => {
   try { localStorage.removeItem('lidar-tc'); localStorage.removeItem('lidar-bg'); } catch {}
   for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op', 'hr', 'dep']) $('#' + id).value = S[id];
   cvRelief.style.opacity = S.op; after();
-  const b = $('#resetLook'), old = b.textContent; b.textContent = 'Back to defaults ✓'; setTimeout(() => (b.textContent = old), 1600);
+  const b = $('#resetLook'); lbl(b, 'Back to defaults'); b.classList.add('ok'); setTimeout(() => { lbl(b, 'Reset to defaults'); b.classList.remove('ok'); }, 1600);
 };
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
