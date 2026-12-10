@@ -35,7 +35,8 @@ const resAt = z => WORLD / (256 * 2 ** z);
 
 /* ---------- state ---------- */
 // How things look, as they start; "Reset to defaults" puts these back.
-const LOOK = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', dep: 60, base: 'none', op: 1, lab2: true, lab3: false, grid2: true, grid3: false, pin2: true, pin3: true, light: 'custom', tc: '#f0e9da', bg: '#101311' };
+const TODAY = Math.floor((Date.now() - Date.UTC(new Date().getUTCFullYear(), 0, 1)) / 864e5) + 1;
+const LOOK = { real: false, doy: TODAY, tm: 15 * 60, surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', dep: 60, base: 'none', op: 1, lab2: true, lab3: false, grid2: true, grid3: false, pin2: true, pin3: true, light: 'custom', tc: '#f0e9da', bg: '#101311' };
 const saved = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const S = { ...LOOK, q2: saved('lidar-2m') === '1', d3: false, swX: 0.5, tc: saved('lidar-tc') || LOOK.tc, bg: saved('lidar-bg') || LOOK.bg };
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) || 0);
@@ -43,7 +44,75 @@ const MORE = ['slope', 'lrm', 'svf', 'rrim'];   // styles behind "More styles"
 let moreOpen = MORE.includes(S.mode);
 const SUN = { cx: 150, cy: 132, R: 118, K: 0.36, H: 100 };   // the sun control's drawing
 let sunDrag = null, sunYaw = null, sunNorth = false;   // sunNorth: the light diagram stays north-up instead of turning with the 3D view
-const MEAS = { on: false, pts: [], r: null };   // the measuring tool: up to two Mercator points and the result
+const MEAS = { on: false, pts: [], r: null };
+
+/* ---------- the real sun ---------- */
+/** Sun azimuth (° from north, clockwise) and altitude (°) at lat, lon on day-of-year doy, at clock minutes in UTC offset tz (h). NOAA formulas. */
+function solar(lat, lon, doy, minutes, tz) {
+  const g = 2 * Math.PI / 365 * (doy - 1 + (minutes / 60 - 12) / 24);
+  const eq = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+  const dec = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+  const ha = ((minutes + eq + 4 * lon - 60 * tz) / 4 - 180) * D2R, la = lat * D2R;
+  const alt = Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(ha));
+  const az = Math.atan2(Math.sin(ha), Math.cos(ha) * Math.sin(la) - Math.tan(dec) * Math.cos(la)) / D2R + 180;
+  return { az: (az + 360) % 360, alt: alt / D2R };
+}
+/** Portugal's clock: mainland and Madeira UTC+0 (+1 in summer time), the Azores one hour less. Summer time 2026: 29 March – 25 October. */
+function clockTz(doy, lon) {
+  const y = new Date().getUTCFullYear(), lastSun = m => { const d = new Date(Date.UTC(y, m + 1, 0)); return d.getUTCDate() - d.getUTCDay(); };
+  const dayOf = (m, d) => Math.floor((Date.UTC(y, m, d) - Date.UTC(y, 0, 1)) / 864e5) + 1;
+  const summer = doy >= dayOf(2, lastSun(2)) && doy < dayOf(9, lastSun(9));
+  return (lon < -24 ? -1 : 0) + (summer ? 1 : 0);
+}
+/** Where the scene is: the 3D model's centre, or the map's. */
+function placeLL() {
+  const g = S.d3 && G3.region();
+  const mx = g ? g.wx0 + g.ww / 2 : V.mx, my = g ? g.wy0 - g.wh / 2 : V.my;
+  return [yToLat(my), xToLon(mx)];
+}
+/** The sky the sun can reach here: its summer and winter paths, and samples of every real position (5–75° high). */
+let skyC = null;
+function sky() {
+  const [lat, lon] = placeLL(), key = `${lat.toFixed(1)},${lon.toFixed(1)}`;
+  if (skyC && skyC.key === key) return skyC;
+  const path = doy => { const o = []; for (let m = 0; m < 1440; m += 5) { const p = solar(lat, lon, doy, m, 0); if (p.alt > 0) o.push(p); } return o; };
+  const summer = path(172), winter = path(355), cands = [];
+  for (let d = 172; d <= 355; d += 3) for (let m = 0; m < 1440; m += 6) { const p = solar(lat, lon, d, m, 0); if (p.alt >= 5 && p.alt <= 75) cands.push(p); }
+  return (skyC = { key, lat, lon, summer, winter, cands });
+}
+const altOn = (path, az) => {   // altitude of a path at an azimuth (interpolated), or null outside it
+  for (let i = 1; i < path.length; i++) { const a = path[i - 1], b = path[i]; if ((a.az - az) * (b.az - az) <= 0 && Math.abs(b.az - a.az) < 90) { const t = (az - a.az) / ((b.az - a.az) || 1); return a.alt + (b.alt - a.alt) * t; } }
+  return null;
+};
+/** Could the sun really be there (at some date and time, here)? */
+function isReal(az, alt) {
+  const k = sky(), hi = altOn(k.summer, az); if (hi === null || alt > hi + 0.7) return false;
+  const lo = altOn(k.winter, az); return alt >= (lo === null ? 0 : lo) - 0.7;
+}
+/** The real sun position closest to az, alt. */
+function nearestReal(az, alt) {
+  const v = (a, e) => [Math.cos(e * D2R) * Math.sin(a * D2R), Math.cos(e * D2R) * Math.cos(a * D2R), Math.sin(e * D2R)], p = v(az, alt);
+  let best = null, bd = -2;
+  for (const c of sky().cands) { const q = v(c.az, c.alt), d = p[0] * q[0] + p[1] * q[1] + p[2] * q[2]; if (d > bd) { bd = d; best = c; } }
+  return best;
+}
+/** Real sun mode: the day's usable span (sun 5°+ high), noon, and the position at S.tm. */
+function realDay() {
+  const [lat, lon] = placeLL(), tz = clockTz(S.doy, lon);
+  let rise = null, set = null, noon = 720, top = -90;
+  for (let m = 0; m < 1440; m += 5) { const p = solar(lat, lon, S.doy, m, tz); if (p.alt >= 5) { if (rise === null) rise = m; set = m; } if (p.alt > top) { top = p.alt; noon = m; } }
+  return { lat, lon, tz, rise: rise ?? 720, set: set ?? 720, noon };
+}
+function realApply(done = true) {
+  const d = realDay(); S.tm = clamp(S.tm, d.rise, d.set);
+  const p = solar(d.lat, d.lon, S.doy, S.tm, d.tz), f = (S.tm - d.rise) / Math.max(1, d.set - d.rise);
+  S.az = Math.round(p.az); S.alt = Math.round(clamp(p.alt, 5, 75));
+  S.light = f < 0.12 ? 'dawn' : f < 0.38 ? 'morning' : f < 0.62 ? 'midday' : f < 0.88 ? 'afternoon' : 'dusk';   // colours follow the hour
+  $('#az').value = S.az; $('#alt').value = S.alt;
+  if (done) after(); else { ui(); if (!S.d3) draw(); }
+}
+const fmtDoy = d => new Date(Date.UTC(2026, 0, d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const fmtTm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;   // the measuring tool: up to two Mercator points and the result
 // Place names and area squares have their own on/off in 2D and in 3D (off by default in 3D, for a clean model).
 Object.defineProperties(S, {
   labels: { get: () => (S.d3 ? S.lab3 : S.lab2), set: v => { if (S.d3) S.lab3 = v; else S.lab2 = v; } },
@@ -1721,7 +1790,14 @@ function ui() {
   const dir = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(S.az / 45) % 8];
   $('#lightHint').textContent = S.light === 'custom' ? `Light from the ${dir} (${S.az}°), sun ${S.alt}° high. Drag the blue dot to turn it, the sun to raise or lower it, or pick a time of day.${S.d3 ? (sunNorth ? ' The diagram is north-up (N is blue); click N to let it turn with the view.' : ' The diagram turns with the view; click its N to put it north-up.') : ''}`
     : `${S.light[0].toUpperCase() + S.light.slice(1)}: light from the ${dir}, sun ${S.alt}° high${S.mode === 'hs' ? ', in its colours' : ''}. Click it again to go back to your own light.`;
-  $('#lightReset').disabled = S.light === 'custom' && S.az === LOOK.az && S.alt === LOOK.alt;
+  $('#lightReset').disabled = !S.real && S.light === 'custom' && S.az === LOOK.az && S.alt === LOOK.alt;
+  const real = isReal(S.az, S.alt);
+  $('#realSun').checked = S.real; $('#realBox').hidden = !S.real; $('#nearReal').hidden = S.real || real;
+  if (S.real) {
+    const d = realDay(); $('#tm').min = d.rise; $('#tm').max = d.set; $('#doy').value = S.doy; $('#tm').value = S.tm;
+    $('#doyO').textContent = fmtDoy(S.doy); $('#tmO').textContent = fmtTm(S.tm);
+    $('#lightHint').textContent = `Real sun over ${d.lat.toFixed(2)}°, ${d.lon.toFixed(2)}° on ${fmtDoy(S.doy)} at ${fmtTm(S.tm)}: from ${S.az}°, ${S.alt}° high. Sun 5° or more above the horizon from ${fmtTm(d.rise)} to ${fmtTm(d.set)}; the times of day pick hours on this date.`;
+  } else if (!real) $('#lightHint').textContent += ' This light is impossible here: the real sun never stands there (the yellow band shows where it can).';
   sunUi();
   $('#opPos').setAttribute('aria-pressed', S.opn === 'pos'); $('#opNeg').setAttribute('aria-pressed', S.opn === 'neg'); $('#hrO').textContent = S.hr + ' m'; $('#depO').textContent = S.dep ? S.dep + '%' : 'off';
   $('#azO').textContent = S.az + '°'; $('#altO').textContent = S.alt + '°'; $('#exO').textContent = S.ex + '×'; $('#rO').textContent = S.r + ' m'; $('#rgO').textContent = '±' + S.rg + ' m';
@@ -1757,6 +1833,11 @@ $('#grid').onchange = e => { S.grid = e.target.checked; after(); };
 $('#pinShow').onchange = e => { S.pin = e.target.checked; ui(); S.d3 ? G3.render() : draw(); };
 let ownLight = { az: S.az, alt: S.alt };   // your own light, restored when a time of day is unselected
 document.querySelectorAll('#lights button').forEach(b => b.onclick = () => {
+  if (S.real) {
+    // Real sun: a time of day is a time on the chosen date.
+    const d = realDay(), m = { dawn: d.rise + 10, morning: (d.rise + d.noon) / 2, midday: d.noon, afternoon: (d.noon + d.set) / 2, dusk: d.set - 10 }[b.dataset.l];
+    S.tm = Math.round(m / 5) * 5; $('#tm').value = S.tm; return realApply();
+  }
   if (S.light === b.dataset.l) { S.light = 'custom'; S.az = ownLight.az; S.alt = ownLight.alt; }
   else { if (S.light === 'custom') ownLight = { az: S.az, alt: S.alt }; const l = LIGHTS[b.dataset.l]; S.light = b.dataset.l; S.az = l.az; S.alt = l.alt; }
   $('#az').value = S.az; $('#alt').value = S.alt; after();
@@ -1894,10 +1975,20 @@ function sunPt(az, el, rad = SUN.R) {
   const a = (az * D2R) + (S.d3 && !sunNorth ? G3.yaw() : 0), e = el * D2R;
   return [SUN.cx + rad * Math.cos(e) * Math.sin(a), SUN.cy - rad * Math.cos(e) * Math.cos(a) * SUN.K - SUN.H * Math.sin(e) * rad / SUN.R];
 }
+/** The band of the sky the sun really crosses here (between its winter and summer paths), on the diagram. */
+function skyBand() {
+  const k = sky(), P = (az, el) => sunPt(az, el).map(v => v.toFixed(1)).join(' ');
+  const line = pts => pts.map((p, i) => (i ? 'L' : 'M') + P(p.az, p.alt)).join('');
+  const hz = (a, b) => { let o = ''; const n = 16; for (let i = 1; i <= n; i++) o += 'L' + P(a + (b - a) * i / n, 0); return o; };
+  const s = k.summer, w = k.winter; if (!s.length || !w.length) return '';
+  const band = line(s) + hz(s[s.length - 1].az, w[w.length - 1].az) + w.slice().reverse().map(p => 'L' + P(p.az, p.alt)).join('') + hz(w[0].az, s[0].az) + 'Z';
+  return `<path d="${band}" class="band"/><path d="${line(s)}" class="spath"/><path d="${line(w)}" class="spath"/>`;
+}
 function sunUi() {
   const svg = $('#sunCtl'); if (!svg || svg.closest('[hidden]') || svg.parentElement.classList.contains('off')) return;
   const yaw = S.d3 && !sunNorth ? G3.yaw() : 0;
-  if (sunYaw === `${yaw}|${S.az}|${S.alt}|${S.light}|${sunNorth}` && svg.firstChild) return; sunYaw = `${yaw}|${S.az}|${S.alt}|${S.light}|${sunNorth}`;
+  const sk = sky().key;
+  if (sunYaw === `${yaw}|${S.az}|${S.alt}|${S.light}|${sunNorth}|${sk}` && svg.firstChild) return; sunYaw = `${yaw}|${S.az}|${S.alt}|${S.light}|${sunNorth}|${sk}`;
   let arc = '';
   for (let e = 0; e <= 180; e += 5) { const [x, y] = e <= 90 ? sunPt(S.az, e) : sunPt(S.az + 180, 180 - e); arc += (e ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }
   const [sx, sy] = sunPt(S.az, S.alt), [fx, fy] = sunPt(S.az, 0), [nx, ny] = sunPt(0, 0, SUN.R + 12), [n0x, n0y] = sunPt(0, 0, SUN.R * 0.55);
@@ -1906,15 +1997,17 @@ function sunUi() {
     <ellipse cx="${SUN.cx}" cy="${SUN.cy}" rx="${SUN.R}" ry="${SUN.R * SUN.K}" class="rim" data-h="az"/>
     <line x1="${SUN.cx}" y1="${SUN.cy}" x2="${n0x}" y2="${n0y}" class="nline"/>
     <g class="nbtn${sunNorth ? ' on' : ''}" data-h="north" role="button" aria-label="${sunNorth ? 'The diagram is north-up. Click to let it turn with the 3D view' : 'Click to set the diagram north-up (real orientation)'}"><title>${sunNorth ? 'North-up. Click to turn with the 3D view again' : 'Click: north-up (real orientation)'}</title><circle cx="${nx}" cy="${ny}" r="11"/><text x="${nx}" y="${ny + 4.5}" class="nlab">N</text></g>
+    ${skyBand()}
     <path d="${arc}" class="arc"/>
     <line x1="${SUN.cx}" y1="${SUN.cy}" x2="${ox}" y2="${oy}" class="shadow"/>
     <line x1="${sx}" y1="${sy}" x2="${SUN.cx}" y2="${SUN.cy}" class="beam"/>
     <circle cx="${SUN.cx}" cy="${SUN.cy}" r="3" class="centre"/>
     <circle cx="${fx}" cy="${fy}" r="9" class="foot" data-h="az"/>
-    <g transform="translate(${sx - 13},${sy - 13})" class="sun" data-h="el"><circle cx="13" cy="13" r="15" class="sunbg"${LIGHTS[S.light] ? ` style="fill:rgb(${LIGHTS[S.light].lit})"` : ''}/><g transform="translate(1,1)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ico('sun', 24).replace(/^<svg[^>]*>|<\/svg>$/g, '')}</g></g>`;
+    <g transform="translate(${sx - 13},${sy - 13})" class="sun${isReal(S.az, S.alt) ? '' : ' fake'}" data-h="el"><circle cx="13" cy="13" r="15" class="sunbg"${LIGHTS[S.light] ? ` style="fill:rgb(${LIGHTS[S.light].lit})"` : ''}/><g transform="translate(1,1)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ico('sun', 24).replace(/^<svg[^>]*>|<\/svg>$/g, '')}</g></g>`;
   svg.setAttribute('aria-valuetext', `Light from ${Math.round(S.az)} degrees, sun ${Math.round(S.alt)} degrees high`);
 }
 function sunSet(az, alt, done) {
+  S.real = false;
   S.az = Math.round(((az % 360) + 360) % 360); S.alt = Math.round(clamp(alt, 5, 75)); S.light = 'custom';
   ownLight = { az: S.az, alt: S.alt }; $('#az').value = S.az; $('#alt').value = S.alt;
   if (done) after(); else { ui(); if (!S.d3) draw(); }
@@ -1945,6 +2038,11 @@ function sunSet(az, alt, done) {
 $('#setClose').onclick = () => setSettings(false);
 /* Default light: from the north-west, 30° high, true to the map (the usual reading of relief). */
 $('#lightReset').onclick = () => { S.light = 'custom'; sunSet(LOOK.az, LOOK.alt, true); };
+$('#realSun').onchange = e => { S.real = e.target.checked; if (S.real) { $('#doy').value = S.doy; $('#tm').value = S.tm; realApply(); } else { S.light = 'custom'; after(); } };
+$('#doy').oninput = e => { S.doy = +e.target.value; realApply(false); };
+$('#tm').oninput = e => { S.tm = +e.target.value; realApply(false); };
+for (const id of ['doy', 'tm']) $('#' + id).onchange = () => after();
+$('#nearReal').onclick = () => { const p = nearestReal(S.az, S.alt); if (p) sunSet(p.az, p.alt, true); };
 document.addEventListener('fullscreenchange', () => { $('#fs').innerHTML = ico(document.fullscreenElement ? 'minimize' : 'maximize', 20); });
 
 /* Tabs */

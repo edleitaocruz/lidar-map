@@ -139,6 +139,12 @@ button.icon:hover{background:var(--hover)}
 #sunCtl .nbtn:hover circle{fill:var(--blueTint);stroke:var(--blue)}
 #sunCtl .nbtn.on circle{fill:var(--blue);stroke:var(--blue)}
 #sunCtl .nbtn.on .nlab{fill:#fff}
+#sunCtl .band{fill:#fbbc04;opacity:.16;stroke:none}
+#sunCtl .spath{fill:none;stroke:#f9ab00;stroke-width:1;opacity:.55}
+#sunCtl .sun.fake .sunbg{fill:#fff!important;stroke:#9aa0a6;stroke-dasharray:3 2}
+#sunCtl .sun.fake{color:#9aa0a6}
+#realBox{margin:-2px 0 6px}
+#nearReal{margin-top:2px}
 #sunCtl .arc{fill:none;stroke:#f9ab00;stroke-width:1.5;stroke-dasharray:4 4}
 #sunCtl .shadow{stroke:#5f6368;stroke-width:3;stroke-linecap:round}
 #sunCtl .beam{stroke:#f9ab00;opacity:.55}

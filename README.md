@@ -37,6 +37,10 @@ relief, Sky-view and Red relief. The light is set on a small tilted ground disc 
 round its rim to turn the light, the sun along its arc to raise or lower it (arrow keys work too). In 3D the disc
 turns with the view, so north matches the screen. Dawn, morning, midday, afternoon and dusk move the sun there,
 with their colours.
+A yellow band on the diagram shows where the real sun can stand over the place (between its winter and summer paths);
+a sun outside it is drawn hollow, the hint says the light is impossible there, and **Nearest real sun** moves it back.
+**Real sun** sets the sun from a date and a time on the Portugal clock (summer time included; the Azores one hour
+behind), for the place in view; the times of day then pick hours on that date, and the colours follow the hour.
 
 The **settings** button on the map (also in full screen) holds vertical exaggeration, relief opacity, the map
 underneath (none, streets, satellite), the **colours** (terrain: tints the grey styles and the time-of-day light;
