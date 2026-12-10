@@ -42,11 +42,11 @@ export default {
 
   /** Lists the 2 m sheets covering a view, sorted nearest-first, with whether each is already stored.
    *  The 50 cm sheets are only downloaded for areas the user loads (see area()). */
-  async prepare(bbox) {
+  async prepare(bbox, z, surfaces = null) {
     const level = '2m';
     const center = [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2];
     const out = [];
-    for (const surf of this.surfaces) {
+    for (const surf of surfaces || this.surfaces) {
       const c = coll(surf, level);
       let items;
       try { items = await dgt.search(c, bbox); }
@@ -187,8 +187,9 @@ export default {
       const m = await sheets.getJSON(`${u.coll}/${u.num}/meta`); if (!m) return;
       const keys = [];
       for (let by = 0; by < m.nby; by++) for (let bx = 0; bx < m.nbx; bx++) keys.push(`${u.coll}/${u.num}/b${bx}_${by}`);
-      for (const k of keys) freed += (await sheets.del(k)) || 0;
-      freed += (await sheets.del(`${u.coll}/${u.num}/meta`)) || 0;
+      // (await first, then add: "freed += await …" would read freed before the wait and lose the other workers' bytes)
+      for (const k of keys) { const n = (await sheets.del(k)) || 0; freed += n; }
+      const n = (await sheets.del(`${u.coll}/${u.num}/meta`)) || 0; freed += n;
     });
     // Pieces drawn from a deleted 50 cm sheet have its number after "~"; pieces from 2 m sheets are dropped by area.
     const nums = new Set(units.filter(u => u.coll.endsWith('50cm')).map(u => u.num)), has2m = units.some(u => u.coll.endsWith('2m'));
@@ -196,7 +197,7 @@ export default {
       const fine = key.includes('~') ? key.split('~')[1].split('.') : [];
       return fine.some(n => nums.has(n)) || (has2m && !fine.length);
     });
-    await pool(doomed, 16, async ({ key }) => { freed += (await tiles.del(key)) || 0; });
+    await pool(doomed, 16, async ({ key }) => { const n = (await tiles.del(key)) || 0; freed += n; });
     return freed;
   },
 

@@ -20,101 +20,86 @@
     <button type="submit" aria-label="Search">Go</button>
   </form>
   <ul class="results" id="results" hidden></ul>
+  <p class="next" id="next" aria-live="polite"></p>
   <nav class="tabs" role="tablist" aria-label="Options">
-    <button role="tab" id="tab-area" aria-controls="p-area" data-tab="area" aria-selected="true">Area</button>
-    <button role="tab" id="tab-view" aria-controls="p-view" data-tab="view" aria-selected="false">View</button>
-    <button role="tab" id="tab-relief" aria-controls="p-relief" data-tab="relief" aria-selected="false">Relief</button>
+    <button role="tab" id="tab-area" aria-controls="p-area" data-tab="area" aria-selected="true">Areas</button>
+    <button role="tab" id="tab-look" aria-controls="p-look" data-tab="look" aria-selected="false">Look</button>
   </nav>
   </header>
 
   <section class="panel" id="p-area" role="tabpanel" aria-labelledby="tab-area">
-  <div class="sec" id="quickSec">
-    <h2>Quick look <small>2 m</small></h2>
-    <p class="hint">Coarser LiDAR for everything on screen, to scout before pinning a 50 cm area.</p>
-    <label class="tog"><input type="checkbox" id="q2on"> Show 2 m terrain<small>off: only your 50 cm areas and the coarse global terrain are shown, and nothing at 2 m loads.</small></label>
-    <button id="load2m" class="wide alt">Load 2 m terrain for this screen</button>
-    <p class="hint" id="q2Hint"></p>
-  </div>
+  <div id="areaOff" class="hint" hidden></div>
 
-  <div class="sec" id="areaSec">
-    <h2>Detailed area <small>50 cm</small></h2>
-    <div id="areaOff" class="hint"></div>
-    <div id="areaNone">
+  <div class="sec new first" id="newSec" hidden>
+    <div class="newhead"><h2 id="newTitle">New area</h2><button id="newCancel" class="link">Cancel</button></div>
+    <ol class="steps" aria-label="Steps"><li id="st1">How</li><li id="st2">Adjust</li><li id="st3">Load</li></ol>
+
+    <div id="step1">
       <div class="two-btn">
         <button id="pinBtn" class="wide">Drop a pin</button>
         <button id="drawBtn" class="wide alt">Draw a shape</button>
       </div>
-      <p class="hint" id="pinHint"><b>Pin:</b> tap the map, then grow rings of 1 km squares around it. <b>Shape:</b> click points around a valley or any outline; every square it touches is chosen. Nothing downloads before you press Load.</p>
+      <p class="hint"><b>Pin:</b> tap the map, then grow rings of 1 km squares around it. <b>Shape:</b> click points around a valley or any outline; every square it touches is chosen.</p>
     </div>
-    <div id="areaPin" hidden>
-      <div class="pinbar">
-        <button id="areaMove" class="pinmove"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2C8.1 2 5 5.1 5 9c0 5.2 7 13 7 13s7-7.8 7-13c0-3.9-3.1-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>Move pin</button>
-        <button id="areaClear" class="pinremove"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>Remove pin</button>
-      </div>
-      <div class="shaperow" id="shapeRow" hidden><b id="shapeTxt"></b><small id="shapeSub"></small></div>
+
+    <div id="step2" hidden>
       <div class="rings" id="ringsRow">
         <button id="ringLess" aria-label="Remove the outer ring">−</button>
         <div><b id="ringTxt"></b><small id="ringSub"></small></div>
         <button id="ringMore" aria-label="Add a ring of squares">+</button>
       </div>
+      <div class="shaperow" id="shapeRow" hidden><b id="shapeTxt"></b><small id="shapeSub"></small></div>
       <div class="two-btn editrow">
         <button id="editBtn" class="wide alt" aria-pressed="false">Edit squares</button>
-        <button id="redrawBtn" class="wide alt">Draw a shape</button>
+        <button id="areaMove" class="wide alt" aria-pressed="false">Move pin</button>
+        <button id="redrawBtn" class="wide alt" hidden>Draw again</button>
       </div>
-      <p class="hint" id="editHint" hidden>Tap squares on the map to add or remove them. Click <b>Done</b> when finished.</p>
+      <label class="tog"><input type="checkbox" id="treesOn"> Include trees<small>also downloads the “with trees” surface (twice the download), for <b>With trees</b>, <b>Swipe</b> and <b>Canopy height</b>. You can add it later.</small></label>
       <p class="cost" id="areaCost"></p>
-      <div class="row">
-        <button id="areaLoad" class="primary">Load this area</button>
-      </div>
-      <div class="dl" id="areaDl" hidden><span id="areaDlText"></span><i><b id="areaDlBar"></b></i></div>
+      <button id="areaLoad" class="wide">Load this area</button>
     </div>
-    <h3 id="savedH" hidden>Saved areas</h3>
+
+    <div id="step3" hidden>
+      <div class="dl" id="areaDl"><span id="areaDlText"></span><i><b id="areaDlBar"></b></i></div>
+      <p class="hint">You can keep looking around while it loads. When it’s done, the <b>Look</b> tab opens.</p>
+    </div>
+  </div>
+
+  <div class="sec first" id="savedSec">
+    <h2>Your areas <small>50 cm</small></h2>
+    <p class="hint" id="noAreas">None yet. A new area downloads detailed 50 cm terrain for the 1 km squares you choose.</p>
     <ul class="areas" id="areaList"></ul>
-    <p class="hint" id="landHint" hidden>★ marks the area the app opens on (and HOME goes to). Click a star to choose it.</p>
-    <p class="hint" id="budgetHint"></p>
+    <p class="hint" id="landHint" hidden>★ = the area the app opens on. Tap a name to go there; ⋯ for more.</p>
+    <button id="newBtn" class="wide">+ New area</button>
+  </div>
+
+  <div class="sec" id="quickSec">
+    <h2>Scouting <small>2 m, bare earth</small></h2>
+    <p class="hint">Coarser LiDAR for everything on screen, to scout before choosing an area.</p>
+    <label class="tog"><input type="checkbox" id="q2on"> Show 2 m terrain<small>off: only your areas and the coarse global terrain show.</small></label>
+    <button id="load2m" class="wide alt">Load 2 m terrain for this screen</button>
+    <div class="dl" id="dl" hidden><span id="dlText"></span><i><b id="dlBar"></b></i></div>
+    <p class="hint" id="q2Hint"></p>
   </div>
 
   <div class="sec">
     <h2>Data here</h2>
     <div class="source" id="source"></div>
-    <div class="dl" id="dl" hidden><span id="dlText"></span><i><b id="dlBar"></b></i></div>
+    <p class="hint" id="budgetHint"></p>
   </div>
   </section>
-  <section class="panel" id="p-view" role="tabpanel" aria-labelledby="tab-view" hidden>
-  <div class="sec">
-    <h2>View</h2>
+
+  <section class="panel" id="p-look" role="tabpanel" aria-labelledby="tab-look" hidden>
+  <div class="sec first">
     <div class="seg two" role="group" aria-label="View">
       <button id="d2" aria-pressed="true">2D map<small>plan view</small></button>
       <button id="d3" aria-pressed="false">3D view<small>orbit</small></button>
     </div>
-    <button id="eyeBtn" class="wide alt" aria-pressed="false" hidden>Stand here · eye level</button>
-    <p class="hint" id="eyeHint" hidden>You’re standing 1.8 m above the ground, at true scale. <b>Drag</b> to look around · <b>scroll</b> or pinch to zoom like binoculars · <b>arrows / WASD</b> to walk (left/right arrows turn, A/D step sideways), <b>Shift</b> to run · <b>Esc</b> to go back.</p>
-    <p class="hint" id="d3Hint" hidden>3D shows your loaded area. Drag to orbit, right-drag or Shift-drag to pan, scroll or pinch to zoom.</p>
+    <p class="hint" id="d3Hint" hidden></p>
   </div>
 
   <div class="sec">
-    <h2>Surface</h2>
-    <div class="seg three" role="group" aria-label="Surface">
-      <button id="vDTM" aria-pressed="true">Bare earth<small>no trees</small></button>
-      <button id="vDSM" aria-pressed="false">With trees<small>surface</small></button>
-      <button id="vSW" aria-pressed="false">Swipe<small>compare</small></button>
-    </div>
-    <p class="hint" id="surfHint">Press <b>T</b> to flip between the two.</p>
-  </div>
-
-  <div class="sec">
-    <h2>Background</h2>
-    <div class="seg three" role="group" aria-label="Background">
-      <button data-base="none" aria-pressed="true">Relief<small>only</small></button>
-      <button data-base="map" aria-pressed="false">Map<small>streets</small></button>
-      <button data-base="sat" aria-pressed="false">Satellite<small>imagery</small></button>
-    </div>
-  </div>
-
-  </section>
-  <section class="panel" id="p-relief" role="tabpanel" aria-labelledby="tab-relief" hidden>
-  <div class="sec">
-    <h2>Relief rendering</h2>
+    <h2>Relief style</h2>
     <div class="chips" id="modes">
       <button data-m="hs" aria-pressed="true">Hillshade</button>
       <button data-m="multi" aria-pressed="false">Multi-light</button>
@@ -144,11 +129,43 @@
     <div class="rng" data-for="svf open rrim"><span>Search radius</span><output id="hrO"></output><input id="hr" type="range" min="2" max="60" value="10"></div>
     <div class="rng" data-for="svf"><span>Depth</span><output id="depO"></output><input id="dep" type="range" min="0" max="100" step="5" value="60" aria-describedby="depHint"></div>
     <p class="hint" id="depHint" data-for="svf">Darkens ground that sits lower than the land around it (valleys, rivers), like a black-and-white photograph. 0 = plain sky-view.</p>
-    <div class="rng" data-for="hs multi slope elev lrm chm svf open rrim"><span>Vertical exaggeration</span><output id="exO"></output><input id="ex" type="range" min="1" max="10" step="0.5" value="1"></div>
     <div class="rng" data-for="lrm"><span>Smoothing radius</span><output id="rO"></output><input id="r" type="range" min="2" max="40" value="12"></div>
     <div class="rng" data-for="lrm"><span>Relief range</span><output id="rgO"></output><input id="rg" type="range" min="0.1" max="2" step="0.05" value="0.5"></div>
+    <div class="rng"><span>Vertical exaggeration</span><output id="exO"></output><input id="ex" type="range" min="1" max="10" step="0.5" value="1"></div>
   </div>
 
+  <div class="sec">
+    <h2>Surface</h2>
+    <div class="seg three" role="group" aria-label="Surface">
+      <button id="vDTM" aria-pressed="true">Bare earth<small>no trees</small></button>
+      <button id="vDSM" aria-pressed="false">With trees<small>surface</small></button>
+      <button id="vSW" aria-pressed="false">Swipe<small>compare</small></button>
+    </div>
+    <p class="hint" id="surfHint"></p>
+    <button id="addTrees" class="wide alt" hidden>Add trees to this area</button>
+  </div>
+
+  <div class="sec">
+    <h2>Colours</h2>
+    <div class="colors">
+      <label><input type="color" id="tc" value="#f0e9da"><span>Terrain<small id="tcHint">lit ground in grey styles</small></span></label>
+      <label><input type="color" id="bgc" value="#101311"><span>Background<small>where there is no terrain</small></span></label>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>Map underneath</h2>
+    <div class="seg three" role="group" aria-label="Map underneath">
+      <button data-base="none" aria-pressed="true">None<small>relief only</small></button>
+      <button data-base="map" aria-pressed="false">Map<small>streets</small></button>
+      <button data-base="sat" aria-pressed="false">Satellite<small>imagery</small></button>
+    </div>
+  </div>
+
+  <div class="sec">
+    <button id="resetLook" class="wide alt">Reset to defaults</button>
+    <p class="hint">Puts style, light, colours, map and the settings switches back as they started. Your areas and downloads are kept.</p>
+  </div>
   </section>
 </aside>
 
@@ -164,9 +181,6 @@
     <button id="gear" aria-label="Settings" aria-expanded="false" aria-controls="settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg></button>
     <button id="zin" aria-label="Zoom in">+</button>
     <button id="zout" aria-label="Zoom out">−</button>
-    <button id="pinTool" class="txt" aria-label="Drop a pin for a 50 cm area" aria-pressed="false">PIN</button>
-    <button id="home" class="txt" aria-label="Reset view">HOME</button>
-    <button id="eyeTool" class="txt" aria-label="Stand at eye level" aria-pressed="false" title="Stand here: eye level" hidden>EYE</button>
     <button id="fs" aria-label="Full screen" aria-pressed="false" title="Full screen (F)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
   </div>
   <div class="ov read" id="read">Move over the map</div>
@@ -188,8 +202,8 @@
   </div>
   <div class="ov attrib" id="attrib"></div>
   <div class="ov busy" id="busy" hidden></div>
-  <div class="ov pinning" id="pinning" hidden>Tap the map to drop the pin · <button id="pinCancel">Cancel</button></div>
-  <div class="ov pinning" id="eyePick" hidden>Click a spot on the model to stand there · <button id="eyeCancel">Cancel</button></div>
+  <div class="ov pinning" id="pinning" hidden>Tap the map to place the pin · <button id="pinCancel">Cancel</button></div>
+  <div class="ov pinning" id="editing" hidden>Tap squares to add or remove them · <button id="editDone">Done</button></div>
   <div class="ov pinning" id="drawing" hidden><span id="drawTxt">Click points around the area</span> · <button id="drawUndo">Undo point</button> <button id="drawDone">Finish</button> <button id="drawCancel">Cancel</button></div>
 </main>
 </div>

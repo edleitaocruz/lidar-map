@@ -1,5 +1,5 @@
 // /api/storage — what is stored, and cleaning it up.
-//   GET ?src=pt-dgt                       sizes: 50 cm sheets (in saved areas / not), 2 m sheets, map pieces
+//   GET ?src=pt-dgt                       sizes: 50 cm sheets in saved areas (bare earth / with trees) or not, 2 m sheets, map pieces
 //   POST ?src=pt-dgt {clean:'unused50'}   delete 50 cm sheets that no saved area uses (keep: [{coll,num}] also kept)
 //   POST ?src=pt-dgt {clean:'all2m'}      delete every 2 m sheet (they come back with "Quick look")
 import { byId } from '../../adapters/index.mjs';
@@ -26,6 +26,8 @@ export default async req => {
     const strip = ({ count, bytes }) => ({ count, bytes });
     return json({
       inAreas: strip(sum((c, n) => c.endsWith('50cm') && used.has(`${c}/${n}`))),
+      inAreasBare: strip(sum((c, n) => c === 'MDT-50cm' && used.has(`${c}/${n}`))),
+      inAreasTrees: strip(sum((c, n) => c === 'MDS-50cm' && used.has(`${c}/${n}`))),
       unused50: strip(sum((c, n) => c.endsWith('50cm') && !used.has(`${c}/${n}`))),
       m2: strip(sum(c => c.endsWith('2m'))),
       tiles: st.tiles,

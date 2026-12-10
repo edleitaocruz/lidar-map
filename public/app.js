@@ -29,7 +29,11 @@ const yToLat = y => (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) / D2R;
 const resAt = z => WORLD / (256 * 2 ** z);
 
 /* ---------- state ---------- */
-const S = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', dep: 60, q2: (() => { try { return localStorage.getItem('lidar-2m') === '1'; } catch { return false; } })(), base: 'none', op: 1, d3: false, swX: 0.5, lab2: true, lab3: false, grid2: true, grid3: false, pin2: true, pin3: true, light: 'custom' };
+// How things look, as they start; "Reset to defaults" puts these back.
+const LOOK = { surf: 'dtm', mode: 'hs', az: 315, alt: 30, ex: 1, r: 12, rg: 0.5, hr: 10, opn: 'pos', dep: 60, base: 'none', op: 1, lab2: true, lab3: false, grid2: true, grid3: false, pin2: true, pin3: true, light: 'custom', tc: '#f0e9da', bg: '#101311' };
+const saved = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const S = { ...LOOK, q2: saved('lidar-2m') === '1', d3: false, swX: 0.5, tc: saved('lidar-tc') || LOOK.tc, bg: saved('lidar-bg') || LOOK.bg };
+const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) || 0);
 // Place names and area squares have their own on/off in 2D and in 3D (off by default in 3D, for a clean model).
 Object.defineProperties(S, {
   labels: { get: () => (S.d3 ? S.lab3 : S.lab2), set: v => { if (S.d3) S.lab3 = v; else S.lab2 = v; } },
@@ -210,7 +214,22 @@ function detailMaxZoom(x0, y0, x1, y1) {
   for (const b of storedBoxes()) if (b[0] < x1 && b[2] > x0 && b[1] < y1 && b[3] > y0) return detail.maxZoom;
   return Math.min(COARSE_MAX, detail.maxZoom);
 }
-const surfacesHere = () => (detailUsable() ? detail.surfaces : ['g']);
+/* "With trees" (MDS) is only downloaded for areas loaded with trees, so it is offered where such an area is in view
+   (in 3D: when the model is one). Sources shown directly keep all their surfaces. */
+const isTreeUnit = u => /^MDS-/.test(u.coll);
+function treesHere() {
+  if (S.d3) { const g = G3.region(); return !!(g && g.trees); }
+  return treesOnScreen();
+}
+function treesOnScreen() {
+  const r = res(), x0 = V.mx - W / 2 * r, x1 = V.mx + W / 2 * r, y0 = V.my - H / 2 * r, y1 = V.my + H / 2 * r;
+  return treeBoxes().some(b => b[0] < x1 && b[2] > x0 && b[1] < y1 && b[3] > y0);
+}
+const surfacesHere = () => {
+  if (!detailUsable()) return ['g'];
+  if (!detail.areas || !detail.surfaces.includes('dsm') || treesHere()) return detail.surfaces;
+  return detail.surfaces.filter(x => x !== 'dsm');
+};
 
 /** Elevation grid of ow×oh pixels covering the box with top-left (wx0, wy0), ws metres (Mercator) per pixel. */
 function buildGrid(surf, ow, oh, wx0, wy0, ws, opt = {}) {
@@ -341,6 +360,10 @@ function shadeGrid(d, w, h, from, to, z, mode, res, other, field, lohi) {
   const ex = S.ex, L = lightVec(S.az, S.alt), LT = LIGHTS[S.light] || null, LTn = Math.max(Math.sin(S.alt * D2R), 0.3);
   const M1 = lightVec(225, 35), M2 = lightVec(270, 35), M3 = lightVec(315, 35), M4 = lightVec(360, 35);
   const [lo, hi] = lohi || [0, 1], span = (hi - lo) || 1, slopeMax = 70 / ex, rg = S.rg, k = ex / (2 * res);
+  // Terrain colour: lit ground takes it; shadows go to a dark shade of it. Time-of-day light is tinted by it.
+  const TC = hexRgb(S.tc), TD = TC.map(v => v * 0.09), TK = TC.map((v, i) => v / hexRgb(LOOK.tc)[i]);
+  const grey = t => { R = lerp(TD[0], TC[0], t); G = lerp(TD[1], TC[1], t); B = lerp(TD[2], TC[2], t); };
+  let R, G, B, s;
   for (let r = 0; r < h; r++) {
     const ru = r > 0 ? r - 1 : r, rd = r < h - 1 ? r + 1 : r, fy = 2 / Math.max(1, rd - ru);
     for (let c = from; c < to; c++) {
@@ -351,19 +374,18 @@ function shadeGrid(d, w, h, from, to, z, mode, res, other, field, lohi) {
       if (zl !== zl) zl = v; if (zr !== zr) zr = v; if (zu !== zu) zu = v; if (zd !== zd) zd = v;
       const gx = -(zr - zl) * k * 2 / Math.max(1, cr - cl), gy = -(zu - zd) * k * fy;
       const nn = 1 / Math.sqrt(gx * gx + gy * gy + 1);
-      let R, G, B, s;
       if (mode === 'hs' && LT) {
         // Time-of-day light: brightness relative to flat ground in that sun, tinted from shadow to sunlit colour.
         const d = clamp((gx * L[0] + gy * L[1] + L[2]) * nn, 0, 1), t = LT.amb + (1 - LT.amb) * Math.min(1, d / LTn * 0.78);
-        R = lerp(LT.shade[0], LT.lit[0], t); G = lerp(LT.shade[1], LT.lit[1], t); B = lerp(LT.shade[2], LT.lit[2], t);
+        R = Math.min(255, lerp(LT.shade[0], LT.lit[0], t) * TK[0]); G = Math.min(255, lerp(LT.shade[1], LT.lit[1], t) * TK[1]); B = Math.min(255, lerp(LT.shade[2], LT.lit[2], t) * TK[2]);
       }
-      else if (mode === 'hs') { s = clamp((gx * L[0] + gy * L[1] + L[2]) * nn, 0, 1); R = lerp(22, 240, s); G = lerp(26, 233, s); B = lerp(24, 218, s); }
+      else if (mode === 'hs') grey(clamp((gx * L[0] + gy * L[1] + L[2]) * nn, 0, 1));
       else if (mode === 'multi') {
         s = (Math.max(0, gx * M1[0] + gy * M1[1] + M1[2]) + Math.max(0, gx * M2[0] + gy * M2[1] + M2[2]) + Math.max(0, gx * M3[0] + gy * M3[1] + M3[2]) + Math.max(0, gx * M4[0] + gy * M4[1] + M4[2])) * nn * 0.3125;
-        s = Math.min(1, s); R = lerp(22, 240, s); G = lerp(26, 233, s); B = lerp(24, 218, s);
+        grey(Math.min(1, s));
       } else if (mode === 'slope') {
         const deg = Math.atan(Math.sqrt(gx * gx + gy * gy) / ex) / D2R, t = 1 - Math.min(1, deg / slopeMax);
-        R = lerp(18, 245, t); G = lerp(20, 240, t); B = lerp(22, 230, t);
+        grey(t);
       } else if (mode === 'lrm') {
         const f = field ? field[i] : 0, t = f !== f ? 0 : clamp(f / rg, -1, 1);
         s = 0.75 + 0.25 * Math.max(0, (gx * L[0] + gy * L[1] + L[2]) * nn);
@@ -374,12 +396,12 @@ function shadeGrid(d, w, h, from, to, z, mode, res, other, field, lohi) {
         let t = field[i] !== field[i] ? 1 : clamp((field[i] - 0.66) / 0.34, 0, 1);
         // Depth: ground lower than its surroundings (valleys, rivers) darkens, like a black-and-white photograph.
         if (field.depth) { const dv = field.depth[i]; if (dv === dv) t *= clamp(1 + field.depthK * (dv - 0.5) * 2, 0.08, 1); }
-        R = lerp(14, 246, t); G = lerp(16, 242, t); B = lerp(18, 232, t);
+        grey(t);
       } else if (mode === 'open') {
         // Positive: raised features light. Negative is flipped so hollows read dark too.
         const f = field[i]; let t = f !== f ? 0.5 : clamp((f - 62) / 30, 0, 1);
         if (S.opn === 'neg') t = 1 - t;
-        R = lerp(14, 246, t); G = lerp(16, 242, t); B = lerp(18, 232, t);
+        grey(t);
       } else if (mode === 'rrim') {
         // Red Relief Image Map: ridge (light) to valley (dark), and the steeper the redder.
         const f = field[i], L = f !== f ? 0.5 : clamp(0.5 + f / 12, 0, 1);
@@ -392,7 +414,7 @@ function shadeGrid(d, w, h, from, to, z, mode, res, other, field, lohi) {
         // Canopy height only where both detailed models are loaded; elsewhere plain shading.
         const gr = other ? other[i] : NaN, top = field ? field[i] : NaN, ht = gr === gr && top === top ? top - gr : 0;
         s = 0.35 + 0.5 * Math.max(0, (gx * M3[0] + gy * M3[1] + M3[2]) * nn);
-        if (ht < 0.5) { R = G = B = 255 * s; } else { const t = Math.min(1, ht / 25); R = lerp(196, 18, t); G = lerp(222, 92, t); B = lerp(120, 54, t); }
+        if (ht < 0.5) grey(s); else { const t = Math.min(1, ht / 25); R = lerp(196, 18, t); G = lerp(222, 92, t); B = lerp(120, 54, t); }
       }
       d[o] = R; d[o + 1] = G; d[o + 2] = B; d[o + 3] = 255;
     }
@@ -634,10 +656,8 @@ const G3 = (() => {
   const c = $('#gl'); let gl = null, prog = null, vao = null, bufs = [], tex = null, nIdx = 0, reg = null, U = {}, building = false;
   const cam = { yaw: 0.35, pitch: 0.62, dist: 1000, tx: 0, ty: 0, tz: 0 };
   const VS = '#version 300 es\nin vec3 p;in vec2 t;uniform mat4 M;out vec2 v;out vec3 w;void main(){v=t;w=p;gl_Position=M*vec4(p,1.0);}';
-  // F > 0 (eye level): distance haze towards the sky colour C, the way far ground fades outdoors.
-  const FS = '#version 300 es\nprecision highp float;in vec2 v;in vec3 w;uniform sampler2D T;uniform vec3 E;uniform float F;uniform vec3 C;out vec4 o;void main(){vec4 c=texture(T,v);vec3 col=mix(vec3(0.09,0.1,0.09),c.rgb,c.a);if(F>0.0){float f=1.0-exp(-pow(length(w-E)/F,1.6));col=mix(col,C,clamp(f,0.0,0.92));}o=vec4(col,1.0);}';
-  const SKY = [0.74, 0.79, 0.83], EYE_H = 1.8, EYE_HALF_M = 1200;   // sky colour; eye height (m); half-size of the ground built around you (m)
-  let eyeSt = null, orbitSave = null, picking = false, lastV = null;
+  // C: the background colour, also used where the texture has no terrain.
+  const FS = '#version 300 es\nprecision highp float;in vec2 v;in vec3 w;uniform sampler2D T;uniform vec3 C;out vec4 o;void main(){vec4 c=texture(T,v);o=vec4(mix(C,c.rgb,c.a),1.0);}';
   function init() {
     if (gl) return true;
     gl = c.getContext('webgl2', { antialias: true });
@@ -645,7 +665,7 @@ const G3 = (() => {
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
     prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-    U = { M: gl.getUniformLocation(prog, 'M'), T: gl.getUniformLocation(prog, 'T'), E: gl.getUniformLocation(prog, 'E'), F: gl.getUniformLocation(prog, 'F'), C: gl.getUniformLocation(prog, 'C'), p: gl.getAttribLocation(prog, 'p'), t: gl.getAttribLocation(prog, 't') };
+    U = { M: gl.getUniformLocation(prog, 'M'), T: gl.getUniformLocation(prog, 'T'), C: gl.getUniformLocation(prog, 'C'), p: gl.getAttribLocation(prog, 'p'), t: gl.getAttribLocation(prog, 't') };
     tex = gl.createTexture();
     return true;
   }
@@ -654,12 +674,6 @@ const G3 = (() => {
      leaves steps between squares. Missing pieces stay open until they arrive. */
   function areaOpts() {
     if (!reg) return {};
-    if (reg.eye) {
-      // Standing on the ground: the sharpest level whose tiles (≤ ~170) cover the ground built around you.
-      let k = 18;
-      while (k > 3 && (Math.ceil(reg.ww / (WORLD / 2 ** k)) + 1) * (Math.ceil(reg.wh / (WORLD / 2 ** k)) + 1) > 170) k--;
-      return reg.polys ? { minDetail: k, detailOnly: true, levelWs: resAt(k), waitK: k } : { levelWs: resAt(k), waitK: k };
-    }
     if (reg.polys) {
       const k = Math.max(reg.ww, reg.wh) / (WORLD / 2 ** 16) <= 16 ? 16 : 15;
       return { minDetail: k, detailOnly: true, levelWs: resAt(k), waitK: k };
@@ -720,7 +734,7 @@ const G3 = (() => {
     let pinAt = null;
     const p = reg.pin;
     if (S.pin3 && p) {
-      const mx = lonToX(p.lon), my = latToY(p.lat), a = ground(mx, my), b = ground(mx, my, reg.eye ? 6 : reg.size * 0.035);
+      const mx = lonToX(p.lon), my = latToY(p.lat), a = ground(mx, my), b = ground(mx, my, reg.size * 0.035);
       if (a && b) {
         x2.strokeStyle = '#4fb6c2'; x2.lineWidth = 2; x2.beginPath(); x2.moveTo(a[0], a[1]); x2.lineTo(b[0], b[1]); x2.stroke();
         x2.fillStyle = '#4fb6c2'; x2.beginPath(); x2.arc(a[0], a[1], 3, 0, 7); x2.fill();
@@ -730,7 +744,7 @@ const G3 = (() => {
     }
     if (S.lab3) {
       // Detail of names follows how close the camera is, as zooming would on a map.
-      const zEq = reg.eye ? 16 : Math.log2(WORLD / (256 * Math.max(reg.ww, reg.wh) / Math.max(cw, ch))) + Math.log2(reg.size * 1.15 / cam.dist);
+      const zEq = Math.log2(WORLD / (256 * Math.max(reg.ww, reg.wh) / Math.max(cw, ch))) + Math.log2(reg.size * 1.15 / cam.dist);
       const items = labelItems(reg.wx0, reg.wy0 - reg.wh, reg.wx0 + reg.ww, reg.wy0, Math.min(zEq, 18));
       x2.save(); x2.textAlign = 'center'; x2.textBaseline = 'middle'; x2.lineJoin = 'round';
       if (pinAt) drawPinName(x2, pinAt[0], pinAt[1], reg.pin === AR.pin && AR.name ? pinLabel(AR.name, AR.custom) : pinLabel(reg.name, reg.custom), boxes);
@@ -746,8 +760,8 @@ const G3 = (() => {
   function meshSurface() { const p = plan(); return p.mode === 'chm' ? 'dsm' : p.main === 'g' ? 'dtm' : p.main; }
   function buildMesh() {
     const { wx0, wy0, ww, wh } = reg, lat = yToLat(wy0 - wh / 2), gs = Math.cos(lat * D2R);
-    const ex = reg.eye ? 1 : S.ex;      // eye level is always true scale
-    const step = Math.max(ww, wh) / ((reg.polys || reg.eye) && !BUDGET.phone ? 1279 : 899), nx = Math.max(2, Math.round(ww / step) + 1), ny = Math.max(2, Math.round(wh / step) + 1);
+    const ex = S.ex;
+    const step = Math.max(ww, wh) / (reg.polys && !BUDGET.phone ? 1279 : 899), nx = Math.max(2, Math.round(ww / step) + 1), ny = Math.max(2, Math.round(wh / step) + 1);
     const z = buildGrid(meshSurface(), nx, ny, wx0 - step / 2, wy0 + step / 2, step, areaOpts());
     // For an area, only the ground inside its squares is kept: the model is cut to the area's shape.
     const keep = new Uint8Array(nx * ny).fill(1);
@@ -811,49 +825,30 @@ const G3 = (() => {
   async function enter() {
     try { if (!init()) { alertNote('3D needs WebGL2, which this browser has turned off.'); return false; } }
     catch (e) { alertNote('3D could not start: ' + e.message); return false; }
-    eyeSt = null; orbitSave = null; picking = false;
     // The loaded area (the current pin's, or a saved one under the middle of the screen); else the window.
     const a = area3d();
     if (a) {
       const b = boxOf(a.polys.flat()), m = Math.max(b[2] - b[0], b[3] - b[1]) * 0.01;
-      reg = { wx0: b[0] - m, wy0: b[3] + m, ww: b[2] - b[0] + 2 * m, wh: b[3] - b[1] + 2 * m, polys: a.polys, name: a.name, custom: a.custom, pin: a.pin };
-    } else { const r = res(); reg = { wx0: V.mx - W / 2 * r, wy0: V.my + H / 2 * r, ww: W * r, wh: H * r }; }
+      reg = { wx0: b[0] - m, wy0: b[3] + m, ww: b[2] - b[0] + 2 * m, wh: b[3] - b[1] + 2 * m, polys: a.polys, name: a.name, custom: a.custom, pin: a.pin, trees: a.trees };
+    } else { const r = res(); reg = { wx0: V.mx - W / 2 * r, wy0: V.my + H / 2 * r, ww: W * r, wh: H * r, trees: treesOnScreen() }; }
     resize(); await waitTiles(); await rebuild(false); return true;
   }
   function resize() { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const norm = a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   function mul(a, b) { const o = new Float32Array(16); for (let ci = 0; ci < 4; ci++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[ci * 4 + k]; o[ci * 4 + r] = s; } return o; }
-  /** Ground height (model units) at model x, z, bilinear; NaN off the model. */
-  function heightAt(x, zz) {
-    if (!meshInfo) return NaN;
-    const { z, nx, ny, sx, sy, zmin, ex } = meshInfo, fx = (x + sx / 2) / sx * (nx - 1), fz = (zz + sy / 2) / sy * (ny - 1);
-    const i = Math.floor(fx), j = Math.floor(fz); if (i < 0 || j < 0 || i >= nx - 1 || j >= ny - 1) return NaN;
-    const u = fx - i, v = fz - j, a = z[j * nx + i], b = z[j * nx + i + 1], cc = z[(j + 1) * nx + i], d = z[(j + 1) * nx + i + 1];
-    return ((a * (1 - u) + b * u) * (1 - v) + (cc * (1 - u) + d * u) * v - zmin) * ex;
-  }
   function render() {
     if (!gl || !nIdx) return;
-    const sky = eyeSt ? SKY : [0.063, 0.075, 0.067];
+    const sky = hexRgb(S.bg).map(v => v / 255);
     gl.viewport(0, 0, c.width, c.height); gl.clearColor(sky[0], sky[1], sky[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
-    let eye, t, n, f, fy;
-    if (eyeSt) {
-      // Standing: eyes 1.8 m above the ground, looking along yaw (0 = north) and pitch.
-      const h = heightAt(eyeSt.x, eyeSt.z); if (h === h) eyeSt.y = h + EYE_H;
-      eye = [eyeSt.x, eyeSt.y, eyeSt.z];
-      const cp = Math.cos(eyeSt.pitch); t = [eye[0] + Math.sin(eyeSt.yaw) * cp, eye[1] + Math.sin(eyeSt.pitch), eye[2] - Math.cos(eyeSt.yaw) * cp];
-      n = 0.2; f = reg.size * 1.5; fy = 1 / Math.tan(eyeSt.fov / 2);
-    } else {
-      const cp = Math.cos(cam.pitch); t = [cam.tx, cam.ty, cam.tz];
-      eye = [cam.tx + cam.dist * cp * Math.sin(cam.yaw), cam.ty + cam.dist * Math.sin(cam.pitch), cam.tz + cam.dist * cp * Math.cos(cam.yaw)];
-      n = cam.dist / 400; f = cam.dist * 20 + reg.size * 4; fy = 1 / Math.tan(0.4);
-    }
+    const cp = Math.cos(cam.pitch), t = [cam.tx, cam.ty, cam.tz];
+    const eye = [cam.tx + cam.dist * cp * Math.sin(cam.yaw), cam.ty + cam.dist * Math.sin(cam.pitch), cam.tz + cam.dist * cp * Math.cos(cam.yaw)];
+    const n = cam.dist / 400, f = cam.dist * 20 + reg.size * 4, fy = 1 / Math.tan(0.4);
     const zA = norm(sub(eye, t)), xA = norm(cross([0, 1, 0], zA)), yA = cross(zA, xA), asp = c.width / c.height;
     const view = [xA[0], yA[0], zA[0], 0, xA[1], yA[1], zA[1], 0, xA[2], yA[2], zA[2], 0, -dot(xA, eye), -dot(yA, eye), -dot(zA, eye), 1];
     const P = [fy / asp, 0, 0, 0, 0, fy, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0];
-    lastV = { eye, xA, yA, zA, fy, asp };
     gl.useProgram(prog); gl.uniformMatrix4fv(U.M, false, mul(P, view));
-    gl.uniform3fv(U.E, eye); gl.uniform1f(U.F, eyeSt ? EYE_HALF_M * 0.55 : 0); gl.uniform3fv(U.C, SKY);
+    gl.uniform3fv(U.C, sky);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(U.T, 0);
     gl.bindVertexArray(vao); gl.drawElements(gl.TRIANGLES, nIdx, gl.UNSIGNED_INT, 0); gl.bindVertexArray(null);
     drawPin3D(mul(P, view)); northUi();
@@ -861,116 +856,24 @@ const G3 = (() => {
   const pts = new Map(); let mode = '', pinch = null;
   const clampD = v => clamp(v, reg.size * 0.01, reg.size * 6);
   c.addEventListener('contextmenu', e => e.preventDefault());
-  let down = null;
   c.addEventListener('pointerdown', e => {
-    c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); down = [e.clientX, e.clientY];
+    c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
     mode = e.button === 2 || e.shiftKey ? 'pan' : 'rot';
-    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), dist: cam.dist, fov: eyeSt ? eyeSt.fov : 0 }; }
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), dist: cam.dist }; }
   });
   c.addEventListener('pointermove', e => {
     const p = pts.get(e.pointerId); if (!p) return;
     const dx = e.clientX - p[0], dy = e.clientY - p[1]; pts.set(e.pointerId, [e.clientX, e.clientY]);
-    if (eyeSt) {
-      // Grab the view: drag right turns left, drag down looks up. Slower when zoomed in.
-      const k = 0.0032 * eyeSt.fov / 1.05;
-      if (pts.size === 2 && pinch) { const [a, b] = [...pts.values()]; eyeSt.fov = clamp(pinch.fov * pinch.d / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), 0.14, 1.6); }
-      else { eyeSt.yaw -= dx * k; eyeSt.pitch = clamp(eyeSt.pitch + dy * k, -1.45, 1.45); }
-      return draw();
-    }
     if (pts.size === 2 && pinch) { const [a, b] = [...pts.values()]; cam.dist = clampD(pinch.dist * pinch.d / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1]))); }
     else if (mode === 'pan') { const k = cam.dist * 0.0016, sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw); cam.tx += -dx * k * cy - dy * k * sy; cam.tz += dx * k * sy - dy * k * cy; }
     else { cam.yaw -= dx * 0.006; cam.pitch = clamp(cam.pitch + dy * 0.006, 0.06, 1.53); }
     draw();
   });
-  const up = e => {
-    // A click (no drag) while choosing where to stand: stand there.
-    if (picking && e.type === 'pointerup' && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6 && pts.size === 1) {
-      const r = c.getBoundingClientRect(), hit = pick(e.clientX - r.left, e.clientY - r.top);
-      if (hit) standAt(hit[0], hit[1]); else alertNote('That spot is off the model. Click on the terrain.');
-    }
-    pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
-  };
+  const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
-  c.addEventListener('wheel', e => {
-    e.preventDefault();
-    if (eyeSt) eyeSt.fov = clamp(eyeSt.fov * Math.exp(e.deltaY * 0.0012), 0.14, 1.6);   // like binoculars: 8° to 90°
-    else cam.dist = clampD(cam.dist * Math.exp(e.deltaY * 0.0012));
-    draw();
-  }, { passive: false });
-
-  /** The Mercator point of the terrain under screen pixel px, py (css), or null. */
-  function pick(px, py) {
-    if (!lastV || !meshInfo) return null;
-    const { eye, xA, yA, zA, fy, asp } = lastV, cw = c.width / DPR, ch = c.height / DPR;
-    const nx = (px / cw) * 2 - 1, ny = 1 - (py / ch) * 2;
-    const dir = norm([-zA[0] + xA[0] * nx * asp / fy + yA[0] * ny / fy, -zA[1] + xA[1] * nx * asp / fy + yA[1] * ny / fy, -zA[2] + xA[2] * nx * asp / fy + yA[2] * ny / fy]);
-    const st = meshInfo.sx / (meshInfo.nx - 1) * 0.5, far = (eyeSt ? reg.size : cam.dist * 4 + reg.size * 2);
-    let prev = 0;
-    for (let tt = st; tt < far; tt += st) {
-      const x = eye[0] + dir[0] * tt, y = eye[1] + dir[1] * tt, zz = eye[2] + dir[2] * tt, h = heightAt(x, zz);
-      if (h === h && y <= h) {
-        let lo = prev, hi = tt;                       // refine the crossing
-        for (let k = 0; k < 12; k++) { const m = (lo + hi) / 2, hm = heightAt(eye[0] + dir[0] * m, eye[2] + dir[2] * m); if (hm === hm && eye[1] + dir[1] * m <= hm) hi = m; else lo = m; }
-        const X = eye[0] + dir[0] * hi, Z = eye[2] + dir[2] * hi;
-        return [reg.wx0 + (X + meshInfo.sx / 2) / meshInfo.sx * reg.ww, reg.wy0 - (Z + meshInfo.sy / 2) / meshInfo.sy * reg.wh];
-      }
-      prev = tt;
-    }
-    return null;
-  }
-  /** Stands at a Mercator point: builds the ground around it sharply, then puts the eyes 1.8 m up, facing the way you were looking. */
-  async function standAt(mx, my, yaw) {
-    picking = false;
-    if (!orbitSave) orbitSave = { reg, cam: { ...cam } };
-    if (yaw == null) yaw = eyeSt ? eyeSt.yaw : -cam.yaw;
-    const half = EYE_HALF_M / Math.cos(yToLat(my) * D2R), o = orbitSave.reg;
-    reg = { wx0: mx - half, wy0: my + half, ww: 2 * half, wh: 2 * half, polys: o.polys, name: o.name, custom: o.custom, pin: o.pin, eye: true };
-    eyeSt = { x: 0, z: 0, y: 0, yaw, pitch: eyeSt ? eyeSt.pitch : -0.04, fov: eyeSt ? eyeSt.fov : 60 * D2R };
-    ui(); await waitTiles(); await rebuild(true);
-    const h = heightAt(0, 0); if (h === h) eyeSt.y = h + EYE_H;
-    ui(); draw();
-  }
-  function leaveEye() {
-    if (!orbitSave) return;
-    eyeSt = null; picking = false; reg = orbitSave.reg; Object.assign(cam, orbitSave.cam); orbitSave = null; keys.clear();
-    ui(); rebuild(true);
-  }
-  // Walking: arrows or WASD (left/right arrows turn, A/D step sideways), Shift to run. The ground is rebuilt around
-  // you when you walk far from where it was built.
-  const keys = new Set(); let walkT = 0, shiftDown = false;
-  const MOVE = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']);
-  window.addEventListener('keydown', e => {
-    shiftDown = e.shiftKey;
-    if (!S.d3 || (!eyeSt && !picking) || e.target.tagName === 'INPUT') return;
-    const k = e.key.toLowerCase();
-    if (k === 'escape') { e.preventDefault(); e.stopImmediatePropagation(); if (picking) { picking = false; ui(); } else leaveEye(); return; }
-    if (!eyeSt || !MOVE.has(k)) return;
-    e.preventDefault(); e.stopImmediatePropagation();
-    keys.add(k); if (!walkT) { walkT = performance.now(); requestAnimationFrame(walk); }
-  }, true);
-  window.addEventListener('keyup', e => { shiftDown = e.shiftKey; keys.delete(e.key.toLowerCase()); }, true);
-  function walk(now) {
-    if (!eyeSt || !keys.size) { walkT = 0; maybeRecentre(); return; }
-    const dt = Math.min(0.1, (now - walkT) / 1000); walkT = now;
-    const sp = (shiftDown ? 6 : 1.4) * dt, fw = [Math.sin(eyeSt.yaw), -Math.cos(eyeSt.yaw)], rt = [Math.cos(eyeSt.yaw), Math.sin(eyeSt.yaw)];
-    let mvx = 0, mvz = 0;
-    if (keys.has('w') || keys.has('arrowup')) { mvx += fw[0]; mvz += fw[1]; }
-    if (keys.has('s') || keys.has('arrowdown')) { mvx -= fw[0]; mvz -= fw[1]; }
-    if (keys.has('d')) { mvx += rt[0]; mvz += rt[1]; }
-    if (keys.has('a')) { mvx -= rt[0]; mvz -= rt[1]; }
-    if (keys.has('arrowleft')) eyeSt.yaw -= 1.2 * dt;
-    if (keys.has('arrowright')) eyeSt.yaw += 1.2 * dt;
-    const nx = eyeSt.x + mvx * sp, nz = eyeSt.z + mvz * sp;
-    if (heightAt(nx, nz) === heightAt(nx, nz)) { eyeSt.x = nx; eyeSt.z = nz; }    // don't walk off the model
-    render(); requestAnimationFrame(walk);
-  }
-  function maybeRecentre() {
-    if (!eyeSt || Math.hypot(eyeSt.x, eyeSt.z) < EYE_HALF_M * 0.55) return;
-    const mx = reg.wx0 + (eyeSt.x + meshInfo.sx / 2) / meshInfo.sx * reg.ww, my = reg.wy0 - (eyeSt.z + meshInfo.sy / 2) / meshInfo.sy * reg.wh;
-    standAt(mx, my, eyeSt.yaw);
-  }
-  return { enter, rebuild, render, resize, region: () => reg, yaw: () => (eyeSt ? -eyeSt.yaw : cam.yaw), faceNorth: () => { if (eyeSt) eyeSt.yaw = 0; else cam.yaw = 0; render(); },
-    inEye: () => !!eyeSt, picking: () => picking, startPick: on => { picking = on; ui(); }, leaveEye, lastBuilt: () => built, builds: () => builds, zoom: f => { cam.dist = clampD(cam.dist * f); draw(); }, home: () => { home(); draw(); } };
+  c.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clampD(cam.dist * Math.exp(e.deltaY * 0.0012)); draw(); }, { passive: false });
+  return { enter, rebuild, render, resize, region: () => reg, yaw: () => cam.yaw, faceNorth: () => { cam.yaw = 0; render(); },
+    lastBuilt: () => built, builds: () => builds, zoom: f => { cam.dist = clampD(cam.dist * f); draw(); }, home: () => { home(); draw(); } };
 })();
 
 /* ---------- detailed sources: discovery, downloads ---------- */
@@ -1032,7 +935,8 @@ async function prepare() {
   const id = detail.id, bbox = viewBbox();
   preparing = true; q2Ui();
   try {
-    const r = await fetch(`/api/prepare?src=${detail.id}&z=${Math.round(V.z)}&bbox=${bbox.map(v => v.toFixed(5)).join(',')}`);
+    // Scouting is bare earth only: half the downloads.
+    const r = await fetch(`/api/prepare?src=${detail.id}&z=${Math.round(V.z)}&surfaces=dtm&bbox=${bbox.map(v => v.toFixed(5)).join(',')}`);
     const j = await r.json();
     if (!r.ok) { fetchErr = j.error || `HTTP ${r.status}`; if (r.status === 401) detail.ready = false; ui(); return; }
     fetchErr = null;
@@ -1105,7 +1009,12 @@ const AR = { pinning: false, pin: null, rings: 0, data: null, checking: false, e
   ids: [],              // the chosen squares in 'cells' mode
   drawing: null,        // { pts: [[mx,my]…], hover: [mx,my] } while drawing a shape
   editing: false,       // tapping squares adds or removes them
-  shape: null };        // the drawn outline, [[mx,my]…], shown over its squares
+  shape: null,          // the drawn outline, [[mx,my]…], shown over its squares
+  making: false,        // the New area (or Change squares) steps are open
+  trees: saved('lidar-trees') === '1',   // also download "with trees" (MDS) sheets
+  autoLoad: false };    // load as soon as the squares are known (Add trees)
+/** Whether a sheet of the current area is wanted: bare earth always, "with trees" only when asked for. */
+const wantUnit = u => AR.trees || !isTreeUnit(u);
 let areas = [];                                   // saved areas, from /api/areas
 let landing = null;                               // id of the saved area the app opens on
 const areaProg = new Map();                       // area id -> { name, done, total, failed }
@@ -1115,11 +1024,16 @@ let boxCache = null;
 /** Mercator boxes of squares with stored 50 cm data, from saved areas and the current pin. */
 function storedBoxes() {
   if (boxCache) return boxCache;
-  boxCache = [];
-  for (const a of areas) for (const c of a.cells) if (c.s > 0) boxCache.push(boxOf(ringToMerc(c.ring)));
-  if (AR.data) for (const c of AR.data.cells) if (c.units.some(u => u.stored)) boxCache.push(boxOf(ringToMerc(c.ring)));
+  boxCache = []; boxCache.trees = [];
+  for (const a of areas) for (const c of a.cells) if (c.s > 0) { boxCache.push(boxOf(ringToMerc(c.ring))); if (a.trees) boxCache.trees.push(boxCache[boxCache.length - 1]); }
+  if (AR.data) for (const c of AR.data.cells) {
+    if (c.units.some(u => u.stored)) boxCache.push(boxOf(ringToMerc(c.ring)));
+    if (c.units.some(u => u.stored && isTreeUnit(u))) boxCache.trees.push(boxOf(ringToMerc(c.ring)));
+  }
   return boxCache;
 }
+/** Boxes of squares with stored "with trees" data. */
+const treeBoxes = () => storedBoxes().trees;
 const invalidateBoxes = () => { boxCache = null; };
 
 /* How many squares this device handles comfortably: each fully viewed square holds about 36 MB of
@@ -1156,6 +1070,7 @@ function fetchArea(extra = null) {
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       AR.data = { ...j, src };
       if (AR.mode === 'cells') AR.ids = j.ids;
+      if (AR.autoLoad) { AR.autoLoad = false; setTimeout(loadArea, 0); }
       // Fetch the area's place names now, so they are ready when you look.
       const b = boxOf(j.cells.flatMap(c => ringToMerc(c.ring))); labelItems(b[0], b[1], b[2], b[3], 14);
     } catch (e) { if (seq === AR.seq) AR.err = e.message; }
@@ -1166,7 +1081,7 @@ function fetchArea(extra = null) {
 function areaSummary() {
   const d = AR.data; if (!d) return null;
   const cells = d.cells.length, empty = d.cells.filter(c => !c.units.length).length;
-  const sheets = d.cells.flatMap(c => c.units), todo = sheets.filter(u => !u.stored && !inFlight.has(unitKey(u)) && !areaQ.some(q => unitKey(q) === unitKey(u)));
+  const sheets = d.cells.flatMap(c => c.units.filter(wantUnit)), todo = sheets.filter(u => !u.stored && !inFlight.has(unitKey(u)) && !areaQ.some(q => unitKey(q) === unitKey(u)));
   const busy = sheets.filter(u => !u.stored && (inFlight.has(unitKey(u)) || areaQ.some(q => unitKey(q) === unitKey(u)))).length;
   const withData = cells - empty;
   return { cells, empty, withData, sheets: sheets.length, todo, busy, stored: sheets.length - todo.length - busy, mb: Math.round(todo.length * d.mbPerSheet) };
@@ -1189,18 +1104,20 @@ async function pinName() {
 async function loadArea() {
   const sm = areaSummary(); if (!sm || !AR.pin) return;
   const d = AR.data, id = AR.id || (AR.id = 'a' + Date.now().toString(36));
+  AR.editing = false; AR.pinning = false;
   if (!AR.name) { $('#areaLoad').disabled = true; $('#areaLoad').textContent = 'Naming the area…'; AR.name = await pinName(); }
   // Nearest the pin first.
   const units = [...d.cells].sort((x, y) => (x.di ** 2 + x.dj ** 2) - (y.di ** 2 + y.dj ** 2))
-    .flatMap(c => c.units.filter(u => !u.stored && !inFlight.has(unitKey(u))).map(u => ({ coll: u.coll, num: u.num, area: id, src: d.src, cell: c })));
+    .flatMap(c => c.units.filter(u => wantUnit(u) && !u.stored && !inFlight.has(unitKey(u))).map(u => ({ coll: u.coll, num: u.num, area: id, src: d.src, cell: c })));
   // 50 cm takes over: stop the 2 m quick look and clear it away.
   stop2m();
   areaQ = [...areaQ.filter(q => q.area !== id && !units.some(u => unitKey(u) === unitKey(q))), ...units];
   areaProg.set(id, { name: AR.name, done: 0, total: units.length, failed: 0 });
-  const rec = { id, src: d.src, name: AR.name, custom: !!AR.custom, lon: AR.pin.lon, lat: AR.pin.lat, rings: AR.rings, ids: AR.mode === 'cells' ? d.ids : null, shape: AR.shape ? AR.shape.map(([x, y]) => [+xToLon(x).toFixed(6), +yToLat(y).toFixed(6)]) : null, cells: d.cells.map(c => ({ ring: c.ring, units: c.units.map(u => ({ coll: u.coll, num: u.num })) })) };
+  const rec = { id, src: d.src, name: AR.name, custom: !!AR.custom, lon: AR.pin.lon, lat: AR.pin.lat, rings: AR.rings, ids: AR.mode === 'cells' ? d.ids : null, shape: AR.shape ? AR.shape.map(([x, y]) => [+xToLon(x).toFixed(6), +yToLat(y).toFixed(6)]) : null, cells: d.cells.map(c => ({ ring: c.ring, units: c.units.filter(wantUnit).map(u => ({ coll: u.coll, num: u.num })) })) };
   try { await fetch('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rec) }); } catch {}
   setTitle(AR.name); titleLock = { mx: V.mx, my: V.my, z: V.z };
   await refreshAreas();
+  if (!units.length) AR.making = false;      // only the squares changed: nothing to wait for
   runFetches(); ui();
 }
 
@@ -1242,7 +1159,7 @@ function areaSheetDone(u, ok) {
   if (p && p.done >= p.total) {
     setTimeout(refreshAreas, 300);
     // Everything is in: the natural next step is looking at it.
-    if (!p.failed && AR.id === u.area) showTab('view');
+    if (!p.failed && AR.id === u.area) { AR.making = false; showTab('look'); }
   }
 }
 
@@ -1257,7 +1174,7 @@ function openArea(a) {
   V.mx = (b[0] + b[2]) / 2; V.my = (b[1] + b[3]) / 2;
   V.z = clamp(Math.log2(WORLD / (256 * Math.max((b[2] - b[0]) / W, (b[3] - b[1]) / H) * 1.25)), 3, 18);
   AR.pin = { lon: a.lon, lat: a.lat }; AR.rings = a.rings; AR.id = a.id; AR.name = a.name; AR.data = null; AR.pinning = false;
-  AR.mode = a.ids && a.ids.length ? 'cells' : 'rings'; AR.ids = a.ids || []; AR.editing = false; AR.custom = !!a.custom;
+  AR.mode = a.ids && a.ids.length ? 'cells' : 'rings'; AR.ids = a.ids || []; AR.editing = false; AR.custom = !!a.custom; AR.trees = !!a.trees; AR.making = false; AR.drawing = null;
   AR.shape = a.shape && a.shape.length >= 3 ? a.shape.map(([lo, la]) => [lonToX(lo), latToY(la)]) : null;
   setTitle(a.name); titleLock = { mx: V.mx, my: V.my, z: V.z };
   if (S.d3) { S.d3 = false; }
@@ -1280,11 +1197,11 @@ function inPolys(polys, x, y) {
 function area3d() {
   if (AR.pin && AR.data) {
     const polys = AR.data.cells.filter(c => c.units.length).map(c => ringToMerc(c.ring));
-    if (polys.length) return { polys, name: AR.name || $('#title').textContent, pin: AR.pin };
+    if (polys.length) return { polys, name: AR.name || $('#title').textContent, pin: AR.pin, trees: AR.data.cells.some(c => c.units.some(u => u.stored && isTreeUnit(u))) };
   }
   for (const a of areas) {
     const polys = a.cells.filter(c => c.n).map(c => ringToMerc(c.ring));
-    if (polys.length && inPolys(polys, V.mx, V.my)) return { polys, name: a.name, custom: !!a.custom, pin: { lon: a.lon, lat: a.lat } };
+    if (polys.length && inPolys(polys, V.mx, V.my)) return { polys, name: a.name, custom: !!a.custom, pin: { lon: a.lon, lat: a.lat }, trees: !!a.trees };
   }
   return null;
 }
@@ -1315,10 +1232,10 @@ function drawAreas(ctx) {
     const sm = areaSummary(), over = sm.withData > BUDGET.squares;
     for (const c of AR.data.cells) {
       poly(c.ring);
-      const n = c.units.length, st = c.units.filter(u => u.stored).length, busy = c.units.some(u => !u.stored && (inFlight.has(unitKey(u)) || areaQ.some(q => unitKey(q) === unitKey(u))));
-      if (!n) { ctx.fillStyle = 'rgba(120,120,120,0.38)'; ctx.fill(); continue; }
+      const us = c.units.filter(wantUnit), n = us.length, st = us.filter(u => u.stored).length, busy = us.some(u => !u.stored && (inFlight.has(unitKey(u)) || areaQ.some(q => unitKey(q) === unitKey(u))));
+      if (!c.units.length) { ctx.fillStyle = 'rgba(120,120,120,0.38)'; ctx.fill(); continue; }
       if (st === n) fill('79,182,194', 0.30);
-      else if (busy) { ctx.fillStyle = c.units.some(u => inFlight.has(unitKey(u))) ? 'rgba(230,167,90,0.34)' : 'rgba(230,167,90,0.14)'; ctx.fill(); }
+      else if (busy) { ctx.fillStyle = us.some(u => inFlight.has(unitKey(u))) ? 'rgba(230,167,90,0.34)' : 'rgba(230,167,90,0.14)'; ctx.fill(); }
       else if (st) fill('79,182,194', 0.15);
       ctx.setLineDash(st === n ? [] : [6, 4]);
       ctx.strokeStyle = st === n ? (fillK ? '#4fb6c2' : 'rgba(79,182,194,0.6)') : over ? '#e6a75a' : 'rgba(255,255,255,0.9)'; ctx.lineWidth = st === n && !fillK ? 1 : 1.6; ctx.stroke();
@@ -1348,28 +1265,37 @@ function drawAreas(ctx) {
   return taken;
 }
 
+const mbText = mb => (mb >= 1000 ? (mb / 1000).toFixed(1) + ' GB' : Math.max(1, Math.round(mb)) + ' MB');
+let menuOpen = null, dropAsk = null;      // saved area whose ⋯ menu is open; area asked to confirm "Remove trees"
 function areaUi() {
   const src = detail || lastDetail, can = !!(src && src.ready && src.surfaces && src.areas);
-  const off = !AR.pin && (!detail || !detail.ready || !detail.areas);
+  const off = !AR.pin && !AR.making && (!detail || !detail.ready || !detail.areas);
   $('#areaOff').hidden = !off;
   $('#areaOff').textContent = !detail ? 'There is no detailed survey here that this app can download yet (mainland Portugal and Madeira for now). The map shows the coarse global terrain.'
     : !detail.ready ? (detail.message || 'The detailed data is not available right now.')
-    : !detail.areas ? `${detail.name} is shown directly, at ${detail.resolution}: nothing to pin or download here. 50 cm areas exist only where the DGT LiDAR covers (mainland Portugal).` : '';
-  $('#areaNone').hidden = !!AR.pin || off || !!AR.drawing;
-  $('#drawBtn').disabled = !can; $('#drawing').hidden = !AR.drawing;
-  if (AR.drawing) { const n = AR.drawing.pts.length; $('#drawTxt').textContent = n < 3 ? `Click points around the area (${n} so far)` : `${n} points · click the first point, double-click or press Enter to finish`; $('#drawDone').disabled = n < 3; $('#drawUndo').disabled = !n; }
+    : !detail.areas ? `${detail.name} is shown directly, at ${detail.resolution}: nothing to download here. 50 cm areas exist only where the DGT LiDAR covers (mainland Portugal).` : '';
   cvOver.classList.toggle('draw', !!AR.drawing); cvOver.classList.toggle('edit', AR.editing);
+  $('#drawing').hidden = !AR.drawing; $('#pinning').hidden = !AR.pinning; $('#editing').hidden = !AR.editing;
+  if (AR.drawing) { const n = AR.drawing.pts.length; $('#drawTxt').textContent = n < 3 ? `Click points around the area (${n} so far)` : `${n} points · click the first point, double-click or press Enter to finish`; $('#drawDone').disabled = n < 3; $('#drawUndo').disabled = !n; }
+
+  // New area / Change squares: three steps, only the current one shown.
+  const prog = AR.id && areaProg.get(AR.id), loadingThis = !!(prog && prog.done < prog.total);
+  const step = !AR.pin ? 1 : loadingThis ? 3 : 2;
+  $('#newSec').hidden = !AR.making; $('#newBtn').hidden = AR.making; $('#newBtn').disabled = !can;
+  const savedOne = AR.id && areas.find(a => a.id === AR.id);
+  $('#newTitle').textContent = AR.title || 'New area';
+  ['st1', 'st2', 'st3'].forEach((id, i) => { const el = $('#' + id); el.className = i + 1 < step ? 'done' : i + 1 === step ? 'now' : ''; el.toggleAttribute('aria-current', i + 1 === step); });
+  $('#step1').hidden = step !== 1; $('#step2').hidden = step !== 2; $('#step3').hidden = step !== 3;
   $('#pinBtn').setAttribute('aria-pressed', AR.pinning); $('#pinBtn').textContent = AR.pinning ? 'Tap the map… (cancel)' : 'Drop a pin';
-  $('#pinTool').setAttribute('aria-pressed', AR.pinning); $('#pinTool').disabled = !can && !AR.pin;
-  $('#pinning').hidden = !AR.pinning;
-  $('#areaMove').setAttribute('aria-pressed', AR.pinning); $('#areaMove').lastChild.textContent = AR.pinning ? 'Tap the map…' : 'Move pin';
-  $('#areaPin').hidden = !AR.pin;
-  if (AR.pin) {
+  $('#drawBtn').setAttribute('aria-pressed', !!AR.drawing); $('#drawBtn').textContent = AR.drawing ? 'Drawing… (cancel)' : 'Draw a shape'; $('#pinBtn').disabled = $('#drawBtn').disabled = !can;
+  $('#treesOn').checked = AR.trees;
+  if (step === 2) {
     const sm = areaSummary(), k = AR.rings, side = 2 * k + 1, cellsMode = AR.mode === 'cells';
     $('#ringsRow').hidden = cellsMode; $('#shapeRow').hidden = !cellsMode;
-    if (cellsMode) { $('#shapeTxt').textContent = sm ? `${sm.cells} square${sm.cells === 1 ? '' : 's'}` : 'Checking…'; $('#shapeSub').textContent = 'your own shape · tap Edit squares to change it'; }
-    $('#editBtn').setAttribute('aria-pressed', AR.editing); $('#editBtn').textContent = AR.editing ? 'Done' : 'Edit squares'; $('#editHint').hidden = !AR.editing;
-    $('#areaMove').hidden = cellsMode; $('#areaClear').lastChild.textContent = cellsMode ? 'Remove shape' : 'Remove pin';
+    if (cellsMode) { $('#shapeTxt').textContent = sm ? `${sm.cells} square${sm.cells === 1 ? '' : 's'}` : 'Checking…'; $('#shapeSub').textContent = AR.shape ? 'from your shape' : 'chosen squares'; }
+    $('#editBtn').setAttribute('aria-pressed', AR.editing); $('#editBtn').textContent = AR.editing ? 'Done editing' : 'Edit squares';
+    $('#areaMove').hidden = cellsMode; $('#redrawBtn').hidden = !cellsMode;
+    $('#areaMove').setAttribute('aria-pressed', AR.pinning); $('#areaMove').textContent = AR.pinning ? 'Tap the map…' : 'Move pin';
     $('#ringLess').disabled = k <= 0; $('#ringMore').disabled = k >= (AR.data?.maxRings ?? 8);
     $('#ringTxt').textContent = sm ? `${sm.cells} square${sm.cells > 1 ? 's' : ''}` : k ? 'Checking…' : '1 square';
     $('#ringSub').textContent = k ? `about ${side} km across · ring ${k}` : '1 × 1 km · press + to grow';
@@ -1379,36 +1305,53 @@ function areaUi() {
     else {
       const parts = [];
       if (!sm.withData) parts.push('DGT has no 50 cm LiDAR in these squares.');
-      else if (!sm.todo.length && !sm.busy) parts.push('Everything here is stored. Zoom in to see it at 50 cm.');
+      else if (!sm.todo.length && !sm.busy) parts.push('Everything here is already stored.');
       else {
-        if (sm.todo.length) parts.push(`<b>${sm.todo.length} sheet${sm.todo.length > 1 ? 's' : ''} to download</b>, two per square: bare earth and with trees (${AR.data.measured ? '' : '≈ '}${sm.mb >= 1000 ? (sm.mb / 1000).toFixed(1) + ' GB' : sm.mb + ' MB'})`);
+        if (sm.todo.length) parts.push(`<b>${sm.todo.length} sheet${sm.todo.length > 1 ? 's' : ''} to download</b>, ${AR.trees ? 'bare earth and with trees' : 'bare earth only'} (${AR.data.measured ? '' : '≈ '}${mbText(sm.mb)})`);
         if (sm.busy) parts.push(`${sm.busy} downloading or waiting`);
         if (sm.stored) parts.push(`${sm.stored} already stored`);
         canLoad = sm.todo.length > 0;
       }
       if (sm.empty && sm.withData) parts.push(`${sm.empty} square${sm.empty > 1 ? 's' : ''} without data (grey)`);
-      let warn = '';
-      if (sm.withData > BUDGET.squares) warn = `<br><span class="warn">Bigger than this device handles comfortably (about ${BUDGET.squares} squares). It will still load, but zoomed-out and 3D views may be slow.</span>`;
-      cost = parts.join(' · ') + warn;
+      cost = parts.join(' · ');
+      if (sm.withData > BUDGET.squares) cost += `<br><span class="warn">Bigger than this device handles comfortably (about ${BUDGET.squares} squares). It will still load, but zoomed-out and 3D views may be slow.</span>`;
     }
-    if (AR.checking && sm) cost = 'Checking the new ring… · ' + cost;
+    if (AR.checking && sm) cost = 'Checking… · ' + cost;
     $('#areaCost').innerHTML = cost;
-    $('#areaLoad').disabled = !canLoad || AR.checking;
-    $('#areaLoad').textContent = canLoad ? (sm.stored || sm.busy ? 'Load the rest' : 'Load this area') : sm && sm.busy ? 'Loading…' : sm && sm.withData ? 'Area ready' : 'Load this area';
-    const p = AR.id && areaProg.get(AR.id), dl = $('#areaDl');
-    dl.hidden = !(p && p.done < p.total);
-    if (p && p.done < p.total) { $('#areaDlText').textContent = `Downloading ${p.done + 1} of ${p.total} sheets at 50 cm: each square has two, bare earth and with trees${p.failed ? ` · ${p.failed} failed` : ''}. About ${Math.round(5 + (AR.data?.mbPerSheet || 10) / 2)} s each. You can keep looking around.`; $('#areaDlBar').style.width = (p.done / p.total * 100) + '%'; }
+    // A saved area that changed only in name or nothing at all still gets saved (its squares may have changed).
+    const changed = savedOne && sm && (sm.cells !== savedOne.cells.length);
+    $('#areaLoad').disabled = !(canLoad || changed) || AR.checking;
+    $('#areaLoad').textContent = canLoad ? (sm.stored ? 'Load the rest' : 'Load this area') : changed ? 'Save the squares' : sm && sm.withData ? 'Already loaded' : 'Load this area';
   }
+  if (step === 3) { $('#areaDlText').textContent = `Downloading ${prog.done + 1} of ${prog.total} sheets${prog.failed ? ` · ${prog.failed} failed` : ''}. About ${Math.round(5 + (AR.data?.mbPerSheet || 10) / 2)} s each.`; $('#areaDlBar').style.width = (prog.done / prog.total * 100) + '%'; }
+
   // Saved areas
-  $('#pinShow').checked = S.pin;
-  $('#savedH').hidden = !areas.length; $('#landHint').hidden = !areas.length;  $('#grid').checked = S.grid;
+  $('#pinShow').checked = S.pin; $('#grid').checked = S.grid;
+  $('#noAreas').hidden = !!areas.length || AR.making; $('#landHint').hidden = !areas.length;
   if (!$('#areaList .ren') && !$('#areaList .confirm')) $('#areaList').innerHTML = areas.map(a => {
-    const p = areaProg.get(a.id), squares = a.cells.filter(c => c.n).length;
-    const st = p && p.done < p.total ? `downloading ${p.done} of ${p.total}` : a.stored >= a.total ? 'all stored' : `${a.stored} of ${a.total} sheets stored`;
-    const home = a.id === landing;
-    return `<li><button class="go" data-go="${esc(a.id)}"><b>${esc(a.name)}</b><small>${home ? 'opens here · ' : ''}${squares} square${squares === 1 ? '' : 's'} · ${st}</small></button><button class="sm star" data-home="${esc(a.id)}" aria-pressed="${home}" aria-label="${home ? 'Stop opening the app on' : 'Open the app on'} ${esc(a.name)}" title="${home ? 'The app opens here. Click to undo.' : 'Open the app here'}">${home ? '★' : '☆'}</button><button class="sm" data-ren="${esc(a.id)}" aria-label="Rename ${esc(a.name)}" title="Rename">✎</button><button class="sm" data-a3="${esc(a.id)}" aria-label="Open ${esc(a.name)} in 3D">3D</button><button class="sm" data-del="${esc(a.id)}" aria-label="Remove ${esc(a.name)} from the list">✕</button></li>`;
+    const p = areaProg.get(a.id), squares = a.cells.filter(c => c.n).length, home = a.id === landing, open = menuOpen === a.id;
+    const st = p && p.done < p.total ? `downloading ${p.done} of ${p.total}` : a.stored >= a.total ? 'stored' : `${a.stored} of ${a.total} sheets stored`;
+    const mb = Math.round(a.ownTrees * ((AR.data && AR.data.mbPerSheet) || 10));
+    const menu = !open ? '' : `<div class="menu">
+      <button data-a3="${esc(a.id)}">Open in 3D</button>
+      <button data-ren="${esc(a.id)}">Rename</button>
+      <button data-edit="${esc(a.id)}">Change squares</button>
+      ${a.trees ? `<button data-drop="${esc(a.id)}"${dropAsk === a.id ? ' class="danger"' : ''}>${dropAsk === a.id ? `Tap again: remove trees${a.ownTrees ? ` (frees ≈ ${mbText(mb)})` : ''}` : 'Remove trees'}</button>` : `<button data-trees="${esc(a.id)}">Add trees</button>`}
+      <button data-del="${esc(a.id)}" class="danger">Delete…</button></div>`;
+    return `<li${open ? ' class="open"' : ''}><button class="go" data-go="${esc(a.id)}"><b>${esc(a.name)}</b><small>${home ? 'opens here · ' : ''}${squares} square${squares === 1 ? '' : 's'} · ${a.trees ? 'with trees' : 'bare earth'} · ${st}</small></button><button class="sm star" data-home="${esc(a.id)}" aria-pressed="${home}" aria-label="${home ? 'Stop opening the app on' : 'Open the app on'} ${esc(a.name)}" title="${home ? 'The app opens here. Click to undo.' : 'Open the app here'}">${home ? '★' : '☆'}</button><button class="sm more" data-menu="${esc(a.id)}" aria-expanded="${open}" aria-label="More for ${esc(a.name)}">⋯</button>${menu}</li>`;
   }).join('');
   $('#budgetHint').textContent = `This device: about ${BUDGET.squares} squares comfortably${BUDGET.reported ? '' : BUDGET.phone ? ' (a cautious guess: this browser does not report its memory)' : ' (estimated: this browser does not report its memory)'}.`;
+}
+
+/** The saved area under the middle of the view (or the one open), for "Add trees" on the Look tab. */
+function areaHere() {
+  if (AR.id) { const a = areas.find(x => x.id === AR.id); if (a) return a; }
+  return areas.find(a => inPolys(a.cells.filter(c => c.n).map(c => ringToMerc(c.ring)), V.mx, V.my)) || null;
+}
+/** Downloads the "with trees" sheets of a saved area. */
+function addTrees(a) {
+  if (S.d3) { S.d3 = false; }
+  openArea(a); AR.trees = true; AR.making = true; AR.title = `Add trees to “${a.name}”`; AR.autoLoad = true; ui();
 }
 
 /* ---------- place names ---------- */
@@ -1570,7 +1513,8 @@ function goTo(r) {
 let busyN = 0;
 function busy(on, txt) { busyN = Math.max(0, busyN + (on ? 1 : -1)); $('#busy').hidden = !busyN; if (txt) $('#busy').textContent = txt; }
 let noteMsg = '';
-function alertNote(t) { noteMsg = t; ui(); }
+let noteT = 0;
+function alertNote(t) { noteMsg = t; ui(); clearTimeout(noteT); noteT = setTimeout(() => { noteMsg = ''; ui(); }, 9000); }
 const HINTS = {
   hs: 'One raking light. Turn the light direction to catch walls lying at different angles.',
   multi: 'Four lights averaged, so no feature hides in a shadow. A good first look.',
@@ -1582,6 +1526,33 @@ const HINTS = {
   open: 'Looks all round each spot, below the horizon too. Positive sharpens raised banks, walls and mounds; negative sharpens ditches, pits and quarry cuts.',
   rrim: 'Red Relief Image Map: ridges light, hollows dark, and the steeper the redder. Reads well on flat plateau and steep gorge at once.',
 };
+/** The line under the search box: where you are and what you can do now. Buttons in it act directly. */
+function nextUi() {
+  const tab = document.querySelector('.tabs [aria-selected=true]')?.dataset.tab;
+  const act = (k, t) => `<button class="act" data-act="${k}">${t}</button>`;
+  const loadingArea = [...areaProg.values()].find(p => p.done < p.total);
+  let t, cls = '';
+  if (noteMsg) { t = esc(noteMsg); cls = 'warn'; }
+  else if (AR.drawing) t = 'Drawing: click points around the area, then <b>Finish</b> (or click the first point).';
+  else if (AR.pinning) t = 'Tap the map where the middle of the area should be.';
+  else if (AR.editing) t = 'Tap squares on the map to add or remove them, then <b>Done</b>.';
+  else if (AR.making && !AR.pin) t = 'New area, step 1: drop a pin or draw a shape.';
+  else if (AR.making && AR.pin && !(AR.id && areaProg.get(AR.id)?.done < areaProg.get(AR.id)?.total)) {
+    const sm = areaSummary(); t = sm ? `Step 2: ${sm.cells} square${sm.cells === 1 ? '' : 's'}${sm.todo.length ? `, about ${mbText(sm.mb)} to download` : ''}. Adjust, then press <b>${esc($('#areaLoad').textContent)}</b>.` : 'Step 2: checking what DGT has here…';
+  }
+  else if (loadingArea) t = `Loading “${esc(loadingArea.name)}”: ${loadingArea.done} of ${loadingArea.total} sheets done. You can keep looking around.`;
+  else if (viewTotal) t = `Loading 2 m terrain: ${viewDone} of ${viewTotal} sheets.`;
+  else if (S.d3) t = `3D: drag to orbit, right-drag to pan, scroll to zoom. ${tab !== 'look' ? act('look', 'Change the look') : act('2d', 'Back to 2D')}`;
+  else if (!detail) t = 'No detailed survey here: only coarse global terrain (about 30 m).';
+  else if (!detail.ready) { t = esc(detail.message || 'The detailed data is not available right now.'); cls = 'warn'; }
+  else if (!detail.areas) t = `${esc(detail.name)} shows directly here, at ${esc(detail.resolution)}. ${act('3d', 'See it in 3D')}`;
+  else if (areaInView() && detailUsable()) { const a = areaHere(); t = `${a ? `“${esc(a.name)}” is ready.` : 'Detailed terrain in view.'} ${act('3d', 'See it in 3D')} ${tab !== 'look' ? act('look', 'Change the look') : ''}`; }
+  else if (areaInView()) t = `Zoom in to see your area at 50 cm.`;
+  else if (S.q2 && detailUsable()) t = `Scouting at 2 m. ${act('new', 'New area')} to get 50 cm here.`;
+  else t = `No detailed data on screen. ${act('new', 'New area')} for 50 cm, ${areas.length ? 'open one of your areas, ' : ''}or ${act('scout', 'scout at 2 m')}.`;
+  $('#next').innerHTML = t; $('#next').className = 'next ' + cls;
+}
+
 function ui() {
   const avail = surfacesHere(), both = avail.includes('dtm') && avail.includes('dsm');
   const p = plan();
@@ -1593,13 +1564,19 @@ function ui() {
   if (both) why = S.d3 ? 'Swipe works on the 2D map. Press <b>T</b> to flip the 3D surface.' : 'Press <b>T</b> to flip between the two.';
   else if (detail && !detail.ready) why = esc(detail.message || 'The detailed data here is not available right now.');
   else if (detailUsable() && !detail.surfaces.includes('dsm')) why = `${esc(detail.name)} has bare earth only, so <b>With trees</b>, <b>Swipe</b> and <b>Canopy height</b> are off here.`;
+  else if (detailUsable() && detail.areas && (areaInView() || (S.d3 && G3.region()?.polys))) why = areaHere() ? `“${esc(areaHere().name)}” was loaded as bare earth only. Add its trees for <b>With trees</b>, <b>Swipe</b> and <b>Canopy height</b>.` : 'This area was loaded as bare earth only.';
+  else if (detailUsable() && detail.areas && S.q2) why = 'Scouting at 2 m is bare earth only. Load an area with trees for <b>With trees</b>, <b>Swipe</b> and <b>Canopy height</b>.';
   else if (detail && detail.needsPrepare && !S.q2 && !areaInView()) why = 'Outside your 50 cm areas, with 2 m terrain off, only coarse global terrain (about 30 m) shows. It can’t separate trees from bare ground, so <b>With trees</b>, <b>Swipe</b> and <b>Canopy height</b> are off.';
   else if (detail && V.z < detail.minZoom - 0.5) why = `Zoom in closer to load ${esc(detail.name)}.`;
   else why = 'Only coarse global terrain (about 30 m) here. It can’t separate trees from bare ground, so <b>With trees</b>, <b>Swipe</b> and <b>Canopy height</b> are off.';
   $('#surfHint').innerHTML = why;
+  const ah = !both && detailUsable() && detail.areas && detail.surfaces.includes('dsm') && areaHere();
+  $('#addTrees').hidden = !(ah && !ah.trees && (areaInView() || S.d3)); if (ah) $('#addTrees').textContent = `Add trees to “${ah.name}”`;
   const r3 = S.d3 && G3.region();
-  $('#d3Hint').textContent = `${r3 && r3.polys ? `3D shows the area “${r3.name}”.` : '3D shows what was on screen (drop a pin and load an area to see just that area).'} Drag to orbit, right-drag or Shift-drag to pan, scroll or pinch to zoom.`;
-  $('#d2').setAttribute('aria-pressed', !S.d3); $('#d3').setAttribute('aria-pressed', S.d3); $('#d3Hint').hidden = !S.d3 || G3.inEye();
+  $('#d3Hint').textContent = `${r3 && r3.polys ? `3D shows the area “${r3.name}”.` : '3D shows what was on screen. Open one of your areas to see just that area.'} Drag to orbit, right-drag or Shift-drag to pan, scroll or pinch to zoom. The N arrow faces north.`;
+  $('#d2').setAttribute('aria-pressed', !S.d3); $('#d3').setAttribute('aria-pressed', S.d3); $('#d3Hint').hidden = !S.d3;
+  $('#tc').value = S.tc; $('#bgc').value = S.bg; $('#stage').style.background = S.bg;
+  $('#tcHint').textContent = ['elev', 'lrm', 'rrim'].includes(p.mode) ? 'not used by this style (it has its own colours)' : p.mode === 'chm' ? 'ground without trees' : 'lit ground';
   document.querySelectorAll('[data-base]').forEach(b => b.setAttribute('aria-pressed', b.dataset.base === S.base));
   document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === p.mode || (b.dataset.m === 'chm' && S.mode === 'chm' && p.mode === 'chm')));
   $('#modeHint').textContent = HINTS[p.mode];
@@ -1614,22 +1591,15 @@ function ui() {
   const src = [];
   if (detailUsable()) src.push(`<p><b>${esc(detail.name)}</b></p><p class="muted">${esc(detail.resolution)} · ${detail.surfaces.includes('dsm') ? 'bare earth and with trees' : 'bare earth only'} · ${esc(detail.licence)}</p>`);
   if (detailUsable()) { const r = res(), x0 = V.mx - W / 2 * r, y1 = V.my + H / 2 * r; if (detailMaxZoom(x0, V.my - H / 2 * r, V.mx + W / 2 * r, y1) > COARSE_MAX) src.push(`<p class="muted">A loaded 50 cm area is in view.</p>`); }
-  else if (detail) src.push(`<p><b>${esc(detail.name)}</b> covers this area.</p><p class="${detail.ready ? 'muted' : 'warn'}">${detail.ready ? (S.q2 ? 'Zoom in closer to see the 2 m terrain.' : '2 m terrain is off (Quick look, above). 50 cm shows inside the areas you load.') : esc(detail.message || '')}</p>`);
+  else if (detail) src.push(`<p><b>${esc(detail.name)}</b> covers this area.</p><p class="${detail.ready ? 'muted' : 'warn'}">${detail.ready ? (S.q2 ? 'Zoom in closer to see the 2 m terrain.' : '2 m terrain is off (Scouting, above). 50 cm shows inside the areas you load.') : esc(detail.message || '')}</p>`);
   src.push(`<p${detailUsable() ? ' class="muted"' : ''}>${detailUsable() ? 'Outside its coverage: ' : ''}<b>${esc(CFG.global.name)}</b>, ${esc(CFG.global.resolution)}.</p>`);
   if (fetchErr) src.push(`<p class="warn">${esc(fetchErr)}</p>`);
-  if (noteMsg) src.push(`<p class="warn">${esc(noteMsg)}</p>`);
   $('#source').innerHTML = src.join('');
   const dl = $('#dl'); dl.hidden = !viewTotal;
   if (viewTotal) { $('#dlText').textContent = `Loading the 2 m terrain: ${viewDone} of ${viewTotal} sheets. Stored after this, so you can move around meanwhile.`; $('#dlBar').style.width = (viewDone / viewTotal * 100) + '%'; }
-  areaUi(); q2Ui();
+  areaUi(); q2Ui(); nextUi();
   const lbl = p.mode === 'chm' ? 'Canopy height' : p.right ? 'Swipe: bare earth | with trees' : p.main === 'g' ? 'Global terrain ≈30 m' : p.main === 'dsm' ? 'With trees' : 'Bare earth';
-  $('#badge').innerHTML = `<b>${esc(lbl)}</b> · ${esc(document.querySelector(`#modes [data-m=${p.mode}]`).textContent)}${S.d3 ? (G3.inEye() ? ' · eye level, true scale' : ' · 3D') : ''}`;
-  const inEye = S.d3 && G3.inEye(), pk = S.d3 && G3.picking();
-  $('#eyeBtn').hidden = !S.d3; $('#eyeTool').hidden = !S.d3;
-  $('#eyeBtn').textContent = inEye ? 'Back to the bird’s-eye view' : pk ? 'Click a spot on the model… (cancel)' : 'Stand here · eye level';
-  $('#eyeBtn').setAttribute('aria-pressed', inEye || pk); $('#eyeTool').setAttribute('aria-pressed', inEye || pk);
-  $('#eyeHint').hidden = !inEye; $('#eyePick').hidden = !pk;
-  $('#gl').classList.toggle('pick', pk);
+  $('#badge').innerHTML = `<b>${esc(lbl)}</b>${p.mode === 'chm' ? '' : ` · ${esc(document.querySelector(`#modes [data-m=${p.mode}]`).textContent)}`}${S.d3 ? ' · 3D' : ''}`;
   const attr = [CFG.bases[S.base]?.attr, S.labels && S.base !== 'map' ? CFG.labels.attr : null, detailUsable() ? detail.attribution : null, CFG.global.attribution].filter(Boolean);
   $('#labels').checked = S.labels;
   $('#attrib').textContent = attr.join(' · ');
@@ -1640,8 +1610,6 @@ const after = () => { ui(); if (S.d3) G3.rebuild(true); else draw(); };
 const setSurf = v => { if (S.mode === 'chm') S.mode = 'hs'; S.surf = v; after(); };
 $('#vDTM').onclick = () => setSurf('dtm'); $('#vDSM').onclick = () => setSurf('dsm'); $('#vSW').onclick = () => setSurf('sw');
 $('#d2').onclick = () => { if (!S.d3) return; S.d3 = false; ui(); draw(); };
-$('#eyeBtn').onclick = $('#eyeTool').onclick = () => { if (!S.d3) return; if (G3.inEye()) G3.leaveEye(); else G3.startPick(!G3.picking()); };
-$('#eyeCancel').onclick = () => G3.startPick(false);
 $('#d3').onclick = async () => { if (S.d3) return; if (S.surf === 'sw') S.surf = 'dtm'; S.d3 = true; ui(); if (!(await G3.enter())) { S.d3 = false; draw(); } ui(); };
 document.querySelectorAll('[data-base]').forEach(b => b.onclick = () => { const was = S.base; S.base = b.dataset.base; if (was === 'none' && S.base !== 'none' && S.op === 1) S.op = 0.6; if (S.base === 'none') S.op = 1; after(); });
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => { S.mode = b.dataset.m; after(); });
@@ -1662,7 +1630,8 @@ async function storageUi() {
   const src = (detail || lastDetail)?.id || 'pt-dgt';
   try { const r = await fetch(`/api/storage?src=${src}`); sto = r.ok ? await r.json() : null; } catch { sto = null; }
   if (!sto) { $('#stoText').textContent = 'Could not read what is stored.'; return; }
-  $('#stoText').innerHTML = `50 cm in saved areas: <b>${fmtBytes(sto.inAreas.bytes)}</b> (${sto.inAreas.count} sheets)<br>50 cm not in a saved area: <b>${fmtBytes(sto.unused50.bytes)}</b> (${sto.unused50.count})<br>2 m terrain: <b>${fmtBytes(sto.m2.bytes)}</b> (${sto.m2.count}) · map pieces: ${fmtBytes(sto.tiles.bytes)}`;
+  const tr = sto.inAreasTrees || { count: 0, bytes: 0 }, bare = sto.inAreasBare || sto.inAreas;
+  $('#stoText').innerHTML = `Your areas, bare earth: <b>${fmtBytes(bare.bytes)}</b> (${bare.count} sheets)<br>Your areas, trees: <b>${fmtBytes(tr.bytes)}</b> (${tr.count})${tr.count ? ' · remove per area with ⋯ → Remove trees' : ''}<br>50 cm not in a saved area: <b>${fmtBytes(sto.unused50.bytes)}</b> (${sto.unused50.count})<br>2 m terrain: <b>${fmtBytes(sto.m2.bytes)}</b> (${sto.m2.count}) · map pieces: ${fmtBytes(sto.tiles.bytes)}`;
   $('#clean50').disabled = !sto.unused50.count; $('#clean2m').disabled = !sto.m2.count;
 }
 async function clean(kind, btn) {
@@ -1713,8 +1682,9 @@ function showTab(t) {
   document.querySelectorAll('.tabs [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
   document.querySelectorAll('.panel').forEach(p => (p.hidden = p.id !== 'p-' + t));
   try { localStorage.setItem('lidar-tab', t); } catch {}
-  // Area work (pins, squares, quick look) happens on the 2D map.
+  // Area work (pins, squares, scouting) happens on the 2D map.
   if (t === 'area' && S.d3) $('#d2').click();
+  nextUi();
 }
 document.querySelectorAll('.tabs [data-tab]').forEach(b => b.onclick = () => { showTab(b.dataset.tab); $('#tray').scrollTop = 0; });
 $('.tabs').addEventListener('keydown', e => {
@@ -1722,19 +1692,45 @@ $('.tabs').addEventListener('keydown', e => {
   if (i < 0 || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
   const n = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length]; n.focus(); n.click();
 });
-try { const t = localStorage.getItem('lidar-tab'); if (t) showTab(t); } catch {}
 $('#opPos').onclick = () => { S.opn = 'pos'; after(); }; $('#opNeg').onclick = () => { S.opn = 'neg'; after(); };
-$('#pinBtn').onclick = $('#pinTool').onclick = () => { showTab('area'); setTray(true); if (S.d3) { S.d3 = false; ui(); draw(); } setPinning(!AR.pinning); };
+/* New area: steps 1 (pin or shape), 2 (adjust, trees, load), 3 (loading). */
+function clearPin() { AR.shape = null; AR.editing = false; AR.mode = 'rings'; AR.ids = []; AR.pin = null; AR.data = null; AR.id = null; AR.name = ''; AR.seq++; invalidateBoxes(); }
+function newArea() {
+  if (!AR.making || AR.id) clearPin();
+  AR.making = true; AR.title = 'New area'; AR.pinning = false; AR.drawing = null; AR.trees = saved('lidar-trees') === '1'; menuOpen = null;
+  showTab('area'); setTray(true); if (S.d3) { S.d3 = false; } ui(); draw();
+}
+function closeNew() {
+  AR.making = false; AR.drawing = null; AR.editing = false; setPinning(false);
+  const p = AR.id && areaProg.get(AR.id);
+  if (!(p && p.done < p.total)) { const a = AR.id && areas.find(x => x.id === AR.id); clearPin(); if (a) openArea(a); }
+  ui(); draw();
+}
+$('#newBtn').onclick = newArea;
+$('#newCancel').onclick = closeNew;
+$('#pinBtn').onclick = () => { if (AR.drawing) AR.drawing = null; setPinning(!AR.pinning); draw(); };
 $('#pinCancel').onclick = () => setPinning(false);
 $('#areaMove').onclick = () => setPinning(!AR.pinning);
-$('#areaClear').onclick = () => { AR.shape = null; AR.editing = false; AR.mode = 'rings'; AR.ids = []; AR.pin = null; AR.data = null; AR.id = null; AR.name = ''; AR.seq++; invalidateBoxes(); ui(); draw(); };
+$('#treesOn').onchange = e => { AR.trees = e.target.checked; try { localStorage.setItem('lidar-trees', AR.trees ? '1' : '0'); } catch {} ui(); draw(); };
+$('#editDone').onclick = () => { AR.editing = false; ui(); draw(); };
+$('#addTrees').onclick = () => { const a = areaHere(); if (a) { showTab('area'); addTrees(a); } };
+$('#next').onclick = e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const k = b.dataset.act;
+  if (k === 'new') newArea();
+  else if (k === 'scout') { showTab('area'); setTray(true); $('#quickSec').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#load2m').focus(); }
+  else if (k === 'look') { showTab('look'); setTray(true); }
+  else if (k === '3d') $('#d3').click();
+  else if (k === '2d') $('#d2').click();
+};
 $('#ringMore').onclick = () => { AR.rings = Math.min(AR.data?.maxRings ?? 8, AR.rings + 1); fetchArea(); };
 $('#ringLess').onclick = () => { AR.rings = Math.max(0, AR.rings - 1); fetchArea(); };
 $('#areaLoad').onclick = () => { AR.editing = false; loadArea(); };
 /* Drawing a shape and editing squares */
 function startDrawing() {
+  if (AR.drawing) { AR.drawing = null; ui(); draw(); return; }      // second press cancels
   if (S.d3) { S.d3 = false; ui(); }
-  showTab('area'); setTray(true); setPinning(false);
+  showTab('area'); setTray(true); setPinning(false); if (!AR.making) { AR.making = true; AR.title = 'New area'; }
   AR.editing = false; AR.drawing = { pts: [], hover: null }; ui(); draw();
 }
 function finishDrawing() {
@@ -1760,8 +1756,22 @@ $('#editBtn').onclick = () => {
 $('#areaList').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.cancel) { $('#areaList .confirm')?.remove(); return ui(); }
-  const a = areas.find(x => x.id === (b.dataset.go || b.dataset.a3 || b.dataset.del || b.dataset.home || b.dataset.ren || b.dataset.delx || b.dataset.delk)); if (!a) return;
-  if (b.dataset.ren) return renameArea(a, b.closest('li'));
+  const d = b.dataset, a = areas.find(x => x.id === (d.go || d.a3 || d.del || d.home || d.ren || d.delx || d.delk || d.menu || d.edit || d.trees || d.drop)); if (!a) return;
+  if (d.menu) { menuOpen = menuOpen === a.id ? null : a.id; dropAsk = null; return ui(); }
+  if (!d.drop) dropAsk = null;
+  if (d.ren) { menuOpen = null; ui(); return renameArea(a, [...$('#areaList').children].find(li => li.querySelector(`[data-go="${CSS.escape(a.id)}"]`))); }
+  if (d.edit) { menuOpen = null; if (S.d3) S.d3 = false; openArea(a); AR.making = true; AR.title = `Change “${a.name}”`; showTab('area'); return ui(); }
+  if (d.trees) { menuOpen = null; return addTrees(a); }
+  if (d.drop) {
+    if (dropAsk !== a.id) { dropAsk = a.id; return ui(); }
+    dropAsk = null; menuOpen = null; b.disabled = true; b.textContent = 'Removing trees…';
+    const r = await fetch('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dropTrees: a.id }) }).then(r => r.json()).catch(() => ({}));
+    if (!r.ok) alertNote('Could not remove the trees. Is the app still running in Terminal?');
+    else alertNote(`Removed the trees from “${a.name}”${r.freed ? `: ${fmtBytes(r.freed)} freed` : ''}.`);
+    if (S.surf !== 'dtm' || S.mode === 'chm') { S.surf = 'dtm'; if (S.mode === 'chm') S.mode = 'hs'; }
+    if (AR.id === a.id) { AR.trees = false; AR.data = null; fetchArea(); }
+    tiles.clear(); await refreshAreas(); return after();
+  }
   if (b.dataset.home) {
     landing = landing === a.id ? null : a.id; ui();
     await fetch('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ landing }) }).catch(() => {});
@@ -1784,15 +1794,32 @@ $('#areaList').onclick = async e => {
     if (!r.ok) alertNote('Could not remove the area. Is the app still running in Terminal?');
     return refreshAreas();
   }
+  menuOpen = null;
   openArea(a);
-  if (a.total && a.stored >= a.total) showTab('view');
-  if (b.dataset.a3) setTimeout(() => $('#d3').click(), 400);
+  if (a.total && a.stored >= a.total) showTab('look');
+  if (d.a3) setTimeout(() => $('#d3').click(), 400);
 };
 for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op', 'hr', 'dep']) {
   const el = $('#' + id);
   el.oninput = () => { S[id] = +el.value; if (id === 'az' || id === 'alt') S.light = 'custom'; ui(); if (!S.d3) { if (id === 'op') cvRelief.style.opacity = S.op; else draw(); } };
   el.onchange = () => { S[id] = +el.value; after(); };
 }
+/* Colours (remembered) and Reset to defaults */
+let colT = 0;
+for (const [id, key, ls] of [['tc', 'tc', 'lidar-tc'], ['bgc', 'bg', 'lidar-bg']]) {
+  $('#' + id).oninput = e => {
+    S[key] = e.target.value; try { localStorage.setItem(ls, S[key]); } catch {}
+    $('#stage').style.background = S.bg;
+    clearTimeout(colT); colT = setTimeout(() => (S.d3 ? (key === 'bg' ? G3.render() : G3.rebuild(true, true)) : draw()), S.d3 && key === 'tc' ? 250 : 30);
+  };
+}
+$('#resetLook').onclick = () => {
+  Object.assign(S, LOOK); ownLight = { az: S.az, alt: S.alt };
+  try { localStorage.removeItem('lidar-tc'); localStorage.removeItem('lidar-bg'); } catch {}
+  for (const id of ['az', 'alt', 'ex', 'r', 'rg', 'op', 'hr', 'dep']) $('#' + id).value = S[id];
+  cvRelief.style.opacity = S.op; after();
+  const b = $('#resetLook'), old = b.textContent; b.textContent = 'Back to defaults ✓'; setTimeout(() => (b.textContent = old), 1600);
+};
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
   if (e.key === 'Escape' && AR.pinning) { setPinning(false); return; }
@@ -1811,11 +1838,6 @@ document.addEventListener('keydown', e => {
 });
 $('#zin').onclick = () => (S.d3 ? G3.zoom(1 / 1.4) : setZoom(V.z + 1));
 $('#zout').onclick = () => (S.d3 ? G3.zoom(1.4) : setZoom(V.z - 1));
-$('#home').onclick = () => {
-  if (S.d3) return G3.home();
-  const la = areas.find(a => a.id === landing); if (la) return openArea(la);
-  goHere();
-};
 
 /* Where the device is: the start and HOME when no area is starred. Falls back to the default place. */
 let here = null;                 // { mx, my, acc } of the device, drawn as a blue dot

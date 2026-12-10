@@ -6,24 +6,32 @@ them, shade the ground for archaeology (hillshade, multi-light, slope, local rel
 canopy height, sky-view factor, positive/negative openness, Red Relief Image Map), lay it over a street
 map or satellite imagery, and orbit it in 3D.
 
-While you move around, the map shows the coarse global terrain (about 30 m). In the Area tab, **Quick look**
-loads the 2 m LiDAR for everything on screen, only when you ask.
-For full 50 cm detail, **drop a pin**: it shows the 1 km DGT square it falls in. **+** adds a ring of
-squares around it (3 × 3, then rounding off towards a circle: 9, 21, 37… squares), **−** removes one.
-Nothing downloads until you press **Load this area**. The panel shows how many sheets that costs and
-warns when the area is bigger than this device handles comfortably (estimated from the memory the
-browser reports, or a cautious guess where it reports none). Areas that don't suit a circle (a valley, a ridge) can be **drawn**: click points around it (finish on the first
-point, double-click or Enter); every 1 km square the shape touches is chosen. **Edit squares** then adds or
-removes single squares with a tap, for drawn and ring areas alike. The outline is kept with the area.
-Loaded areas are kept in a list to reopen
-or view in 3D; a ★ marks the one the app opens on (and HOME goes to).
+The panel has two tabs: **Areas** (getting and managing data; the app opens here) and **Look** (2D/3D, relief
+style, surface, colours, the map underneath, and **Reset to defaults**). A line under the search box always says
+where you are and what you can do next, with links that do it.
+
+While you move around, the map shows the coarse global terrain (about 30 m). **Scouting** (Areas tab) loads the
+2 m LiDAR for everything on screen, bare earth only, only when you ask.
+For full 50 cm detail, **+ New area** walks through three steps:
+1. *How*: **drop a pin** (the 1 km DGT square it falls in) or **draw a shape** (click points around a valley or
+   ridge; finish on the first point, double-click or Enter; every square it touches is chosen).
+2. *Adjust*: **+**/**−** add or remove rings around a pin (3 × 3, then rounding off towards a circle: 9, 21, 37…
+   squares); **Edit squares** adds or removes single squares with a tap. **Include trees** also downloads the
+   "with trees" surface (twice the download); it is off by default. The download size is shown, with a warning
+   when the area is bigger than this device handles comfortably.
+3. *Load*: progress; when it's done the Look tab opens.
+
+Saved areas are listed first. Tap a name to go there; ★ marks the one the app opens on. The ⋯ menu has Open in 3D,
+Rename, Change squares, **Add trees** / **Remove trees** (frees the space) and Delete (optionally with its data).
+With trees, Swipe and Canopy height work where an area with trees is in view; elsewhere Look offers to add them.
 
 The search box also takes coordinates in any common form: decimal degrees, degrees-minutes-seconds,
 hemisphere letters (N/S/E/W/O), Google Maps / OpenStreetMap / Apple Maps links, `geo:` links,
 PT-TM06 metres (EPSG:3763, the DGT grid) and UTM (with a zone, or zone 29N assumed).
 
 Hillshade has five times of day (dawn, morning, midday, afternoon, dusk) with the sun's direction,
-height and colours, or a custom light. The gear button on the map holds place names, the pin, the area squares and relief opacity (each set
+height and colours, or a custom light. **Colours**: the terrain colour tints the grey styles (and the time-of-day
+light); the background colour fills where there is no terrain, in 2D and behind the 3D model. Both are remembered. The gear button on the map holds place names, the pin, the area squares and relief opacity (each set
 separately in 2D and 3D; names and squares start off in 3D). Names are drawn flat at a fixed size, also in 3D.
 A north arrow turns with the 3D view; click it to face north.
 **Madeira and Porto Santo** use the regional terrain models of DROTe (Região Autónoma da Madeira), 5–10 m,
@@ -31,15 +39,10 @@ asked for tile by tile from its GeoServer (WCS) and kept; nothing to pin or down
 server's own list at start (`MADEIRA_GEOSERVER` to change the address). Check with `node local.mjs --test-madeira`.
 The Azores have no open detailed elevation yet; their 2024 LiDAR survey can be added the same way once published.
 
-**Eye level:** in 3D, *Stand here* (or EYE on the map) and click a spot on the model: the camera stands 1.8 m
-above it at true scale, with the ground about 2.4 km around you rebuilt from the sharpest data. Drag to look around,
-scroll or pinch to zoom like binoculars, arrows/WASD to walk (Shift runs); the ground is rebuilt when you walk far.
-Esc goes back to the bird's-eye view.
-
 Place names come through the app's own server (`/api/labels`), which keeps them and falls back to another
 OpenStreetMap Overpass server when one is busy (`OVERPASS_URLS` to change the list).
 
-Settings also shows what is stored and can delete 50 cm sheets no saved area uses, or all 2 m terrain.
+Settings also shows what is stored (bare earth and trees separately) and can delete 50 cm sheets no saved area uses, or all 2 m terrain.
 Removing a saved area offers to delete its downloaded data too (sheets other saved areas use are kept).
 The full-screen button (or F) fills the screen; Esc leaves it.
 
