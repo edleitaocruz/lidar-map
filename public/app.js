@@ -1368,7 +1368,17 @@ function drawAreas(ctx) {
 }
 
 const mbText = mb => (mb >= 1000 ? (mb / 1000).toFixed(1) + ' GB' : Math.max(1, Math.round(mb)) + ' MB');
-let menuOpen = null, dropAsk = null;      // saved area whose ⋯ menu is open; area asked to confirm "Remove trees"
+let menuOpen = null, dropAsk = null, filesOpen = null, filesInfo = null;   // filesInfo: {id, sheets, folder, local, saving, saved, err}
+/** The area's DGT sheets by name, and saving them as GeoTIFFs in a folder on this computer. */
+function filesBlock(a) {
+  const f = filesInfo && filesInfo.id === a.id ? filesInfo : null;
+  if (!f || !f.sheets) return `<div class="files"><p class="hint">Listing the sheets…</p></div>`;
+  const names = f.sheets.map(x => `<li><code>${esc(x.name)}</code> <small>${x.surface === 'MDS' ? 'with trees' : 'bare earth'}${x.stored ? '' : ' · not downloaded'}</small></li>`).join('');
+  const act = !f.local ? '<p class="hint">Saving files works when the app runs on your own computer.</p>'
+    : f.saved ? `<p class="hint ok">${ico('circle-check', 16)} Saved ${f.saved} file${f.saved === 1 ? '' : 's'} to <code>${esc(f.folder)}</code></p><button data-reveal="${esc(a.id)}">${ico('folder-open', 18)}Show the folder</button>`
+    : `<button data-save="${esc(a.id)}" ${f.saving ? 'disabled' : ''}>${ico('download', 18)}${f.saving ? 'Saving…' : 'Save GeoTIFFs to this computer'}</button><p class="hint">Into <code>${esc(f.folder || '')}</code>, named as DGT names them, with a README.</p>`;
+  return `<div class="files"><ul>${names}</ul><button data-copy="${esc(a.id)}">${ico('copy', 18)}Copy the names</button>${act}${f.err ? `<p class="hint warn">${esc(f.err)}</p>` : ''}</div>`;
+}      // saved area whose ⋯ menu is open; area asked to confirm "Remove trees"
 function areaUi() {
   const src = detail || lastDetail, can = !!(src && src.ready && src.surfaces && src.areas);
   const off = !AR.pin && !AR.making && (!detail || !detail.ready || !detail.areas);
@@ -1438,6 +1448,8 @@ function areaUi() {
       <button data-ren="${esc(a.id)}">${ico('pencil', 18)}Rename</button>
       <button data-edit="${esc(a.id)}">${ico('grid-2x2', 18)}Change squares</button>
       ${a.trees ? `<button data-drop="${esc(a.id)}"${dropAsk === a.id ? ' class="danger"' : ''}>${ico('trees', 18)}${dropAsk === a.id ? `Tap again: remove trees${a.ownTrees ? ` (frees ≈ ${mbText(mb)})` : ''}` : 'Remove trees'}</button>` : `<button data-trees="${esc(a.id)}">${ico('trees', 18)}Add trees</button>`}
+      <button data-files="${esc(a.id)}" aria-expanded="${filesOpen === a.id}">${ico('file-down', 18)}Files (GeoTIFF)</button>
+      ${filesOpen === a.id ? filesBlock(a) : ''}
       <button data-del="${esc(a.id)}" class="danger">${ico('trash-2', 18)}Delete…</button></div>`;
     return `<li${open ? ' class="open"' : ''}><button class="go" data-go="${esc(a.id)}"><b>${esc(a.name)}</b><small>${home ? 'opens here · ' : ''}${squares} square${squares === 1 ? '' : 's'} · ${a.trees ? 'with trees' : 'bare earth'} · ${st}</small></button><button class="sm star" data-home="${esc(a.id)}" aria-pressed="${home}" aria-label="${home ? 'Stop opening the app on' : 'Open the app on'} ${esc(a.name)}" title="${home ? 'The app opens here. Click to undo.' : 'Open the app here'}">${ico('star', 20, home ? 'fill' : '')}</button><button class="sm more" data-menu="${esc(a.id)}" aria-expanded="${open}" aria-label="More for ${esc(a.name)}">${ico('ellipsis-vertical', 20)}</button>${menu}</li>`;
   }).join('');
@@ -2008,8 +2020,26 @@ $('#editBtn').onclick = () => {
 $('#areaList').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.cancel) { $('#areaList .confirm')?.remove(); return ui(); }
-  const d = b.dataset, a = areas.find(x => x.id === (d.go || d.a3 || d.del || d.home || d.ren || d.delx || d.delk || d.menu || d.edit || d.trees || d.drop)); if (!a) return;
-  if (d.menu) { menuOpen = menuOpen === a.id ? null : a.id; dropAsk = null; return ui(); }
+  const d = b.dataset, a = areas.find(x => x.id === (d.go || d.a3 || d.del || d.home || d.ren || d.delx || d.delk || d.menu || d.edit || d.trees || d.drop || d.files || d.save || d.reveal || d.copy)); if (!a) return;
+  const post = body => fetch('/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json()).catch(() => ({ error: 'The app is not answering. Is it still running in Terminal?' }));
+  if (d.files) {
+    filesOpen = filesOpen === a.id ? null : a.id; ui();
+    if (filesOpen) { const r = await post({ names: a.id }); filesInfo = { id: a.id, sheets: r.sheets || [], folder: r.folder, local: r.local, err: r.error }; ui(); }
+    return;
+  }
+  if (d.save) {
+    filesInfo.saving = true; ui();
+    const r = await post({ id: a.id }); filesInfo.saving = false;
+    if (r.error) filesInfo.err = r.error; else { filesInfo.saved = r.files.length; filesInfo.folder = r.dir; filesInfo.err = ''; }
+    return ui();
+  }
+  if (d.reveal) { post({ reveal: filesInfo.folder }); return; }
+  if (d.copy) {
+    const t = filesInfo.sheets.map(x => x.name).join('\n');
+    try { await navigator.clipboard.writeText(t); lbl(b, 'Copied'); } catch { lbl(b, 'Could not copy'); }
+    return;
+  }
+  if (d.menu) { menuOpen = menuOpen === a.id ? null : a.id; dropAsk = null; filesOpen = null; return ui(); }
   if (!d.drop) dropAsk = null;
   if (d.ren) { menuOpen = null; ui(); return renameArea(a, [...$('#areaList').children].find(li => li.querySelector(`[data-go="${CSS.escape(a.id)}"]`))); }
   if (d.edit) { menuOpen = null; setAreasMenu(false); if (S.d3) S.d3 = false; openArea(a); AR.making = true; AR.title = `Change “${a.name}”`; showTab('area'); return ui(); }

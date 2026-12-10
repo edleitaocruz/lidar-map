@@ -26,7 +26,11 @@ const file = k => path.join(dataDir, 'sheets', encodeURIComponent(k));
 const sheets = [];
 for (const c of area.cells) for (const u of c.units) {
   if (!u.coll.startsWith(`${surfArg}-50cm`)) continue;
-  const p = file(`${u.coll}/${u.num}/meta`); if (fs.existsSync(p)) sheets.push({ ...u, m: JSON.parse(fs.readFileSync(p, 'utf8')) });
+  const p = file(`${u.coll}/${u.num}/meta`); if (!fs.existsSync(p)) continue;
+  const m = JSON.parse(fs.readFileSync(p, 'utf8'));
+  // DGT ties sheets at the centre of the corner pixel (x0 = -36999.75 for a sheet starting at -37000): use the corner.
+  if (Math.abs((m.x0 / m.rx) % 1) === 0.5) { m.x0 -= m.rx / 2; m.y0 += m.ry / 2; }
+  sheets.push({ ...u, m });
 }
 if (!sheets.length) { console.error(`"${area.name}" has no stored ${surfArg} 50 cm sheets.`); process.exit(1); }
 const t0 = Date.now(), log = (...a) => console.error(`[${((Date.now() - t0) / 1000).toFixed(1)} s]`, ...a);

@@ -42,6 +42,10 @@ underneath (none, streets, satellite), the **colours** (terrain: tints the grey 
 background: where there is no terrain, in 2D and behind the 3D model; both remembered), what shows on the map
 (place names, the pin, the area squares; each set separately in 2D and 3D), **Reset to defaults**, and storage.
 Names are drawn flat at a fixed size, also in 3D. A north arrow turns with the 3D view; click it to face north.
+Each area's ⋮ menu has **Files (GeoTIFF)**: the DGT sheet names (with a copy button) and **Save GeoTIFFs to this
+computer**, which writes the stored sheets to `data/exports/<area name>/` as Float32 GeoTIFFs (EPSG:3763, no data
+−99999), named with DGT's sheet IDs, plus a README, for use in QGIS, Blender or anything else.
+`tools/contours.mjs` makes georeferenced contour lines (GeoJSON, DXF) and a Blender-ready mesh from a saved area.
 The **ruler** button (or M) measures: click two points, on the flat map or on the 3D model, for the straight
 distance, the distance along the ground (from the bare-earth profile) and the height difference.
 **Madeira and Porto Santo** use the regional terrain models of DROTe (Região Autónoma da Madeira), 5–10 m,
