@@ -276,3 +276,7 @@ button.icon:hover{background:var(--hover)}
 .areas .files button{padding-left:8px}
 .hint.ok{color:var(--green)}
 .hint.ok svg{vertical-align:-3px}
+
+.tools #topView{font:700 13px Roboto,sans-serif;color:var(--ink)}
+.tools #topView[aria-pressed=true]{color:var(--blueInk);background:var(--blueTint)}
+.ptitle{font-size:18px!important;font-weight:400!important;margin:2px 0 4px!important}

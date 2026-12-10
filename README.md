@@ -8,8 +8,9 @@ map or satellite imagery, and orbit it in 3D.
 
 The panel follows Google's Material style (icons from [Lucide](https://lucide.dev), ISC licence, see
 `public/LICENSE-lucide.txt`). At the top, the **place name** opens your saved areas. Under it, two tabs:
-**🔍** (search, new areas, scouting; always the 2D map; the app opens here) and **3D** (available once an area is
-loaded; loading one lands here, in 3D, with 2D as the other view). A line under the tabs always says where you are
+**🔍** (search, new areas, scouting; always the flat map; the app opens here) and **Scene** (available once an area is
+loaded; loading one lands here, in 3D). In the scene, the **2D** button on the map (or T) turns the model to a top
+view: straight down, north up, no perspective, with the same light and styles; press it again to return to 3D. A line under the tabs always says where you are
 and what you can do next, with links that do it. On phones the panel is a bottom sheet over the map.
 
 While you move around, the map shows the coarse global terrain (about 30 m). **Scouting** (Areas tab) loads the

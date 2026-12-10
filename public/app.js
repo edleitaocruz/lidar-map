@@ -698,7 +698,7 @@ function settle() { interacting = true; clearTimeout(settleT); settleT = setTime
 /* ---------- 3D view (plain WebGL2) ---------- */
 const G3 = (() => {
   const c = $('#gl'); let gl = null, prog = null, vao = null, bufs = [], tex = null, nIdx = 0, reg = null, U = {}, building = false;
-  const cam = { yaw: 0.35, pitch: 0.62, dist: 1000, tx: 0, ty: 0, tz: 0 };
+  const cam = { yaw: 0.35, pitch: 0.62, dist: 1000, tx: 0, ty: 0, tz: 0, ortho: false, saved: null };   // ortho: the 2D top view
   const VS = '#version 300 es\nin vec3 p;in vec2 t;uniform mat4 M;out vec2 v;out vec3 w;void main(){v=t;w=p;gl_Position=M*vec4(p,1.0);}';
   // C: the background colour, also used where the texture has no terrain.
   const FS = '#version 300 es\nprecision highp float;in vec2 v;in vec3 w;uniform sampler2D T;uniform vec3 C;out vec4 o;void main(){vec4 c=texture(T,v);o=vec4(mix(C,c.rgb,c.a),1.0);}';
@@ -769,9 +769,11 @@ const G3 = (() => {
   /** The point of the model under the screen point px, py (CSS pixels of the 3D canvas): [mx, my] or null. */
   function pick(px, py) {
     if (!lastV || !meshInfo) return null;
-    const { eye, xA, yA, zA, fy, asp } = lastV, cw = c.width / DPR, ch = c.height / DPR;
+    const { xA, yA, zA, fy, asp } = lastV, cw = c.width / DPR, ch = c.height / DPR;
     const nxs = (px / cw) * 2 - 1, nys = 1 - (py / ch) * 2;
-    const d = norm([xA[0] * nxs * asp / fy + yA[0] * nys / fy - zA[0], xA[1] * nxs * asp / fy + yA[1] * nys / fy - zA[1], xA[2] * nxs * asp / fy + yA[2] * nys / fy - zA[2]]);
+    let eye = lastV.eye, d;
+    if (lastV.ortho) { eye = [0, 1, 2].map(k => lastV.eye[k] + xA[k] * nxs * lastV.hW + yA[k] * nys * lastV.hH); d = [-zA[0], -zA[1], -zA[2]]; }
+    else d = norm([xA[0] * nxs * asp / fy + yA[0] * nys / fy - zA[0], xA[1] * nxs * asp / fy + yA[1] * nys / fy - zA[1], xA[2] * nxs * asp / fy + yA[2] * nys / fy - zA[2]]);
     const step = reg.size / 3000, maxT = cam.dist * 20 + reg.size * 4;
     let prev = 0, above = true;
     for (let t = 0; t < maxT; t += step * (1 + t / (reg.size * 0.5))) {
@@ -904,7 +906,14 @@ const G3 = (() => {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
-  function home() { cam.yaw = 0.35; cam.pitch = 0.62; cam.dist = reg.size * 1.15; cam.tx = 0; cam.tz = 0; cam.ty = reg.mid; }
+  function home() { cam.yaw = 0.35; cam.pitch = 0.62; cam.dist = reg.size * 1.15; cam.tx = 0; cam.tz = 0; cam.ty = reg.mid; cam.ortho = false; cam.saved = null; }
+  /** The 2D top view: straight down, north up, no perspective; off returns to where the 3D view was. */
+  function setOrtho(on) {
+    if (on === cam.ortho) return;
+    if (on) { cam.saved = { yaw: cam.yaw, pitch: cam.pitch }; cam.yaw = 0; cam.pitch = Math.PI / 2 - 0.0005; }
+    else if (cam.saved) { cam.yaw = cam.saved.yaw; cam.pitch = cam.saved.pitch; }
+    cam.ortho = on; draw();
+  }
   let built = 0, builds = 0;
   async function rebuild(keepCam, quiet) {
     if (!S.d3 || !gl) return;
@@ -939,8 +948,11 @@ const G3 = (() => {
     const n = cam.dist / 400, f = cam.dist * 20 + reg.size * 4, fy = 1 / Math.tan(0.4);
     const zA = norm(sub(eye, t)), xA = norm(cross([0, 1, 0], zA)), yA = cross(zA, xA), asp = c.width / c.height;
     const view = [xA[0], yA[0], zA[0], 0, xA[1], yA[1], zA[1], 0, xA[2], yA[2], zA[2], 0, -dot(xA, eye), -dot(yA, eye), -dot(zA, eye), 1];
-    const P = [fy / asp, 0, 0, 0, 0, fy, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0];
-    lastV = { eye, xA, yA, zA, fy, asp };
+    // Top view: an orthographic box as tall as the perspective view would show at the target.
+    const hH = cam.dist / fy, hW = hH * asp;
+    const P = cam.ortho ? [1 / hW, 0, 0, 0, 0, 1 / hH, 0, 0, 0, 0, -2 / (f - n), 0, 0, 0, -(f + n) / (f - n), 1]
+      : [fy / asp, 0, 0, 0, 0, fy, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0];
+    lastV = { eye, xA, yA, zA, fy, asp, ortho: cam.ortho, hW, hH };
     gl.useProgram(prog); gl.uniformMatrix4fv(U.M, false, mul(P, view));
     gl.uniform3fv(U.C, sky);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(U.T, 0);
@@ -962,7 +974,7 @@ const G3 = (() => {
     const dx = e.clientX - p[0], dy = e.clientY - p[1]; pts.set(e.pointerId, [e.clientX, e.clientY]);
     if (tap3 && Math.hypot(e.clientX - tap3.x, e.clientY - tap3.y) > 5) tap3 = null;
     if (pts.size === 2 && pinch) { const [a, b] = [...pts.values()]; cam.dist = clampD(pinch.dist * pinch.d / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1]))); }
-    else if (mode === 'pan') { const k = cam.dist * 0.0016, sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw); cam.tx += -dx * k * cy - dy * k * sy; cam.tz += dx * k * sy - dy * k * cy; }
+    else if (mode === 'pan' || cam.ortho) { const k = cam.dist * 0.0016, sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw); cam.tx += -dx * k * cy - dy * k * sy; cam.tz += dx * k * sy - dy * k * cy; }
     else { cam.yaw -= dx * 0.006; cam.pitch = clamp(cam.pitch + dy * 0.006, 0.06, 1.53); }
     draw();
   });
@@ -972,7 +984,7 @@ const G3 = (() => {
   };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
   c.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clampD(cam.dist * Math.exp(e.deltaY * 0.0012)); draw(); }, { passive: false });
-  return { enter, rebuild, render, resize, region: () => reg, yaw: () => cam.yaw, faceNorth: () => { cam.yaw = 0; render(); },
+  return { enter, rebuild, render, resize, region: () => reg, yaw: () => cam.yaw, faceNorth: () => { cam.yaw = 0; render(); }, setOrtho, ortho: () => cam.ortho,
     lastBuilt: () => built, builds: () => builds, zoom: f => { cam.dist = clampD(cam.dist * f); draw(); }, home: () => { home(); draw(); } };
 })();
 
@@ -1659,7 +1671,7 @@ function nextUi() {
   }
   else if (loadingArea) t = `Loading “${esc(loadingArea.name)}”: ${loadingArea.done} of ${loadingArea.total} sheets done. You can keep looking around.`;
   else if (viewTotal) t = `Loading 2 m terrain: ${viewDone} of ${viewTotal} sheets.`;
-  else if (S.d3) t = `3D: drag to orbit, right-drag to pan, scroll to zoom. ${tab !== 'look' ? act('look', 'Open the 3D tab') : act('2d', 'Flat map')}`;
+  else if (S.d3) t = G3.ortho() ? `Top view, north up. ${act('ortho', 'Back to 3D')}` : `3D: drag to orbit, right-drag to pan, scroll to zoom. ${tab !== 'look' ? act('look', 'Open the Scene tab') : act('ortho', 'Top view (2D)')}`;
   else if (!detail) t = 'No detailed survey here: only coarse global terrain (about 30 m).';
   else if (!detail.ready) { t = esc(detail.message || 'The detailed data is not available right now.'); cls = 'warn'; }
   else if (!detail.areas) t = `${esc(detail.name)} shows directly here, at ${esc(detail.resolution)}. ${act('3d', 'See the 3D model')}`;
@@ -1690,8 +1702,10 @@ function ui() {
   const ah = !both && detailUsable() && detail.areas && detail.surfaces.includes('dsm') && areaHere();
   $('#addTrees').hidden = !(ah && !ah.trees && (areaInView() || S.d3)); if (ah) lbl($('#addTrees'), `Add trees to “${ah.name}”`);
   const r3 = S.d3 && G3.region();
-  $('#d3Hint').textContent = `${r3 && r3.polys ? `3D shows the area “${r3.name}”.` : '3D shows what was on screen. Open one of your areas to see just that area.'} Drag to orbit, right-drag or Shift-drag to pan, scroll or pinch to zoom. The N arrow faces north.`;
+  $('#d3Hint').textContent = `${r3 && r3.polys ? `The scene is the area “${r3.name}”.` : 'The scene is what was on screen. Open one of your areas to see just that area.'} ${G3.ortho() ? 'Top view: drag to move, scroll or pinch to zoom; the 3D button on the map (or T) returns to 3D.' : 'Drag to orbit, right-drag or Shift-drag to pan, scroll or pinch to zoom. The N arrow faces north; the 2D button gives a top view.'}`;
   $('#d2').setAttribute('aria-pressed', !S.d3); $('#d3').setAttribute('aria-pressed', S.d3); $('#d3Hint').hidden = !S.d3;
+  $('#topView').hidden = !S.d3; $('#topView').setAttribute('aria-pressed', S.d3 && G3.ortho()); $('#topView').textContent = S.d3 && G3.ortho() ? '3D' : '2D';
+  $('#topView').title = S.d3 && G3.ortho() ? 'Back to the 3D view (T)' : 'Top view: straight down, north up, no perspective (T)';
   $('#tc').value = S.tc; $('#bgc').value = S.bg; $('#stage').style.background = S.bg;
   const c3 = can3D(); $('#tab-look').disabled = !c3; $('#tab-look').title = c3 ? 'Look at the terrain in 3D' : 'Load an area first: 3D shows your detailed areas';
   if (MORE.includes(p.mode)) moreOpen = true;
@@ -1724,7 +1738,7 @@ function ui() {
   if (viewTotal) { $('#dlText').textContent = `Loading the 2 m terrain: ${viewDone} of ${viewTotal} sheets. Stored after this, so you can move around meanwhile.`; $('#dlBar').style.width = (viewDone / viewTotal * 100) + '%'; }
   areaUi(); q2Ui(); nextUi();
   const surfName = p.mode === 'chm' ? 'Canopy height' : p.right ? 'Swipe: bare earth | with trees' : p.main === 'g' ? 'Global terrain ≈30 m' : p.main === 'dsm' ? 'With trees' : 'Bare earth';
-  $('#badge').innerHTML = `<b>${esc(surfName)}</b>${p.mode === 'chm' ? '' : ` · ${esc(document.querySelector(`#modes [data-m=${p.mode}]`).textContent)}`}${S.d3 ? ' · 3D' : ''}`;
+  $('#badge').innerHTML = `<b>${esc(surfName)}</b>${p.mode === 'chm' ? '' : ` · ${esc(document.querySelector(`#modes [data-m=${p.mode}]`).textContent)}`}${S.d3 ? (G3.ortho() ? ' · top view' : ' · 3D') : ''}`;
   const attr = [CFG.bases[S.base]?.attr, S.labels && S.base !== 'map' ? CFG.labels.attr : null, detailUsable() ? detail.attribution : null, CFG.global.attribution].filter(Boolean);
   $('#labels').checked = S.labels;
   $('#attrib').textContent = attr.join(' · ');
@@ -1801,6 +1815,7 @@ function northUi() {
   $('#north').title = S.d3 ? 'North · click to face north' : 'North';
 }
 $('#north').onclick = () => { if (S.d3) G3.faceNorth(); };
+$('#topView').onclick = () => { if (S.d3) { G3.setOrtho(!G3.ortho()); ui(); } };
 
 /* Measure: click two points (2D or 3D) for the distance, along the ground, and the height difference. */
 function measureSet(on) {
@@ -1986,6 +2001,7 @@ $('#next').onclick = e => {
   else if (k === 'look') { showTab('look'); setTray(true); }
   else if (k === '3d') $('#d3').click();
   else if (k === '2d') $('#d2').click();
+  else if (k === 'ortho') { G3.setOrtho(!G3.ortho()); ui(); }
 };
 $('#ringMore').onclick = () => { AR.rings = Math.min(AR.data?.maxRings ?? 8, AR.rings + 1); fetchArea(); };
 $('#ringLess').onclick = () => { AR.rings = Math.max(0, AR.rings - 1); fetchArea(); };
@@ -2113,6 +2129,7 @@ document.addEventListener('keydown', e => {
   if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) { toggleFs(); return; }
   if (e.key === '[') { setTray($('.app').classList.contains('collapsed')); return; }
   if ((e.key === 'm' || e.key === 'M') && !e.metaKey && !e.ctrlKey) { measureSet(!MEAS.on); return; }
+  if ((e.key === 't' || e.key === 'T') && !e.metaKey && !e.ctrlKey && S.d3) { G3.setOrtho(!G3.ortho()); ui(); return; }
   if (e.key === 'p' || e.key === 'P') { S.pin = !S.pin; ui(); S.d3 ? G3.render() : draw(); return; }
   if (e.key === 'g' || e.key === 'G') { S.grid = !S.grid; $('#grid').checked = S.grid; after(); return; }
   if (e.key === 't' || e.key === 'T') { const a = surfacesHere(); if (a.includes('dsm') && a.includes('dtm')) setSurf(S.surf === 'dsm' ? 'dtm' : 'dsm'); }

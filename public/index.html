@@ -26,7 +26,7 @@
   </div>
   <nav class="tabs" role="tablist" aria-label="Options">
     <button role="tab" id="tab-area" aria-controls="p-area" data-tab="area" aria-selected="true" aria-label="Find and load terrain" title="Find and load terrain"><i data-i="search" data-s="22"></i></button>
-    <button role="tab" id="tab-look" aria-controls="p-look" data-tab="look" aria-selected="false" title="Look at the terrain in 3D"><i data-i="mountain" data-s="22"></i><span>3D</span></button>
+    <button role="tab" id="tab-look" aria-controls="p-look" data-tab="look" aria-selected="false" title="Scene: the terrain in 3D, its light and style"><i data-i="mountain" data-s="22"></i><span>Scene</span></button>
   </nav>
   <p class="next" id="next" aria-live="polite"></p>
   </header>
@@ -95,10 +95,8 @@
 
   <section class="panel" id="p-look" role="tabpanel" aria-labelledby="tab-look" hidden>
   <div class="sec first">
-    <div class="seg two" role="group" aria-label="View">
-      <button id="d3" aria-pressed="false"><i data-i="box" data-s="18"></i> Model</button>
-      <button id="d2" aria-pressed="true"><i data-i="map" data-s="18"></i> Flat map</button>
-    </div>
+    <h2 class="ptitle">Scene setup</h2>
+    <div hidden><button id="d3" aria-pressed="false">3D</button><button id="d2" aria-pressed="true">Flat map</button></div>
     <p class="hint" id="d3Hint" hidden></p>
   </div>
 
@@ -168,6 +166,7 @@
   <div class="ov tools">
     <button id="gear" aria-label="Settings" aria-expanded="false" aria-controls="settings" title="Settings"><i data-i="settings" data-s="20"></i></button>
     <div class="zoom"><button id="zin" aria-label="Zoom in" title="Zoom in"><i data-i="plus" data-s="20"></i></button><button id="zout" aria-label="Zoom out" title="Zoom out"><i data-i="minus" data-s="20"></i></button></div>
+    <button id="topView" class="txt" aria-label="Top view (2D)" aria-pressed="false" hidden>2D</button>
     <button id="measure" aria-label="Measure a distance" aria-pressed="false" title="Measure a distance (M)"><i data-i="ruler" data-s="20"></i></button>
     <button id="fs" aria-label="Full screen" aria-pressed="false" title="Full screen (F)"><i data-i="maximize" data-s="20"></i></button>
   </div>
