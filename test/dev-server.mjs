@@ -128,7 +128,7 @@ http.createServer(async (req, res) => {
     const feats = all.filter(p => p.name.toLowerCase().startsWith(q.slice(0, 4))).map(({ c, ...p }) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: p }));
     res.writeHead(200, { 'Content-Type': 'application/json', ...cors }); return res.end(JSON.stringify({ type: 'FeatureCollection', features: feats }));
   }
-  if (url.pathname === '/fake/geo/reverse') { res.writeHead(200, { 'Content-Type': 'application/json', ...cors }); return res.end(JSON.stringify({ name: 'Condeixa-a-Velha', address: { village: 'Condeixa-a-Velha', municipality: 'Condeixa-a-Nova', county: 'Coimbra', state: 'Centro', country: 'Portugal', 'ISO3166-2-lvl6': +url.searchParams.get('lon') > -8.48 ? 'PT-10' : 'PT-06' } })); }
+  if (url.pathname === '/fake/geo/reverse') { res.writeHead(200, { 'Content-Type': 'application/json', ...cors }); return res.end(JSON.stringify({ name: 'Condeixa-a-Velha', address: { village: 'Condeixa-a-Velha', municipality: 'Condeixa-a-Nova', county: 'Coimbra', state: 'Centro', country: 'Portugal', ...(Math.abs(+url.searchParams.get('lon') + 8.40) < 0.004 ? {} : { 'ISO3166-2-lvl6': +url.searchParams.get('lon') > -8.48 ? 'PT-10' : 'PT-06' }), country_code: 'pt' } })); }
   if (url.pathname === '/fake/geo/search') { res.writeHead(200, { 'Content-Type': 'application/json', ...cors }); return res.end(JSON.stringify([{ lat: '40.1010', lon: '-8.4900', name: 'Conímbriga', display_name: 'Conímbriga, Condeixa-a-Velha, Coimbra, Portugal', boundingbox: ['40.0980', '40.1040', '-8.4950', '-8.4850'], address: { village: 'Condeixa-a-Velha', county: 'Coimbra' } }])); }
   for (const r of routes) {
     const mm = r.re.exec(url.pathname);

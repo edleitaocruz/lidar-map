@@ -1434,7 +1434,7 @@ function areaSheetDone(u, ok) {
 
 async function refreshAreas() {
   try { const r = await fetch('/api/areas'); if (r.ok) { const j = await r.json(); areas = j.areas; landing = j.landing || null; } } catch {}
-  invalidateBoxes(); ui(); draw(); findDistricts();
+  invalidateBoxes(); $('#areaCount').textContent = areas.length || ''; ui(); draw(); findDistricts();
 }
 
 /* The district of each area, for grouping the list: Portugal's districts and autonomous regions by their ISO codes,
@@ -1446,17 +1446,26 @@ function districtOf(addr = {}) {
   for (const [k, v] of Object.entries(addr)) { const m = /^ISO3166-2-lvl\d+$/.test(k) && /^PT-(\d\d)$/.exec(v); if (m && PT_DISTRICTS[m[1]]) return PT_DISTRICTS[m[1]]; }
   if (/madeira/i.test(addr.state || '')) return 'Madeira';
   if (/a[cç]ores|azores/i.test(addr.state || '')) return 'Açores';
-  return addr.county || addr.state_district || addr.state || addr.country || null;
+  if (addr.country_code === 'pt' || addr.country === 'Portugal') return null;   // in Portugal but no district here (at sea, say)
+  return addr.state || addr.region || addr.county || null;                       // elsewhere: the region
 }
+const COUNTRIES = /^(portugal|spain|españa|espanha)$/i;   // a district saved as a country by an earlier version is worked out again
 let districtBusy = false;
 async function findDistricts() {
   if (districtBusy) return; districtBusy = true;
   try {
-    for (const a of areas.filter(a => !a.district)) {
-      const b = boxOf(a.cells.flatMap(c => ringToMerc(c.ring)).concat(a.cells.length ? [] : [[lonToX(a.lon), latToY(a.lat)]]));
-      const lon = xToLon((b[0] + b[2]) / 2), lat = yToLat((b[1] + b[3]) / 2);
-      let j; try { j = await geoFetch(`${CFG.geocoder}/reverse?format=jsonv2&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&zoom=10&accept-language=pt`); } catch { break; }   // busy: try another time
-      const name = districtOf(j && j.address); if (!name) continue;
+    for (const a of areas.filter(a => !a.district || COUNTRIES.test(a.district))) {
+      // The middle of the area first; if that finds no district (a bay, say), its squares, nearest to the middle first.
+      const cells = a.cells, b = boxOf(cells.flatMap(c => ringToMerc(c.ring)).concat(cells.length ? [] : [[lonToX(a.lon), latToY(a.lat)]]));
+      const mid = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+      const tries = [mid, ...cells.map(c => { const r = ringToMerc(c.ring), q = boxOf(r); return [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2]; }).sort((p, q) => Math.hypot(p[0] - mid[0], p[1] - mid[1]) - Math.hypot(q[0] - mid[0], q[1] - mid[1]))].slice(0, 6);
+      let name = null, busyNow = false;
+      for (const [x, y] of tries) {
+        let j; try { j = await geoFetch(`${CFG.geocoder}/reverse?format=jsonv2&lat=${yToLat(y).toFixed(5)}&lon=${xToLon(x).toFixed(5)}&zoom=10&accept-language=pt`); } catch { busyNow = true; break; }
+        if ((name = districtOf(j && j.address))) break;
+      }
+      if (busyNow) break;   // the place-name service is busy: try another time
+      if (!name) continue;
       a.district = name; ui();
       await fetch('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ district: a.id, name }) }).catch(() => {});
     }
@@ -1466,7 +1475,7 @@ const byName = (x, y) => x.localeCompare(y, 'pt', { sensitivity: 'base', numeric
 /** The areas grouped by district (alphabetical), each group sorted by name; areas still being placed come last. */
 function areaGroups() {
   const g = new Map();
-  for (const a of areas) { const k = a.district || ''; if (!g.has(k)) g.set(k, []); g.get(k).push(a); }
+  for (const a of areas) { const k = a.district && !COUNTRIES.test(a.district) ? a.district : ''; if (!g.has(k)) g.set(k, []); g.get(k).push(a); }
   return [...g.entries()].sort(([x], [y]) => (!x) - (!y) || byName(x, y)).map(([d, list]) => [d, list.sort((x, y) => byName(x.name, y.name))]);
 }
 
@@ -2219,6 +2228,7 @@ $('#measClear').onclick = () => { MEAS.pts = []; MEAS.r = null; measUi(); S.d3 ?
 
 /* Your areas: the place name opens them. */
 function setAreasMenu(open) {
+  $('#areaCount').textContent = areas.length || '';
   $('#areasMenu').hidden = !open; $('#placeBtn').setAttribute('aria-expanded', open);
   if (!open) { menuOpen = null; dropAsk = null; } ui();
 }

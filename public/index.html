@@ -17,7 +17,8 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
   <header class="head">
   <button class="place" id="placeBtn" aria-haspopup="true" aria-expanded="false" aria-controls="areasMenu" title="Your areas">
     <span class="kicker">LiDAR map</span>
-    <span class="placeRow"><span id="title">Conímbriga</span><i data-i="chevron-down" data-s="22"></i></span>
+    <span class="placeRow"><span id="title">Portugal</span></span>
+    <span class="areasPill"><i data-i="map-pin" data-s="16"></i><span>Your areas</span><b id="areaCount"></b><i data-i="chevron-down" data-s="18"></i></span>
   </button>
   <div class="areasmenu" id="areasMenu" hidden>
     <div class="amhead"><b>Your areas</b><small>50 cm</small></div>
@@ -125,9 +126,9 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
       <div class="rng ticked"><span>Date</span><output id="doyO"></output><div class="ticks" id="doyTicks" role="group" aria-label="Months"></div><input id="doy" type="range" min="1" max="365" value="172" aria-label="Date"></div>
       <div class="rng ticked"><span>Time <small>(Portugal clock)</small></span><output id="tmO"></output><div class="ticks" id="tmTicks" role="group" aria-label="Hours"></div><input id="tm" type="range" min="300" max="1320" step="5" value="900" aria-label="Time"></div>
       <p class="hint" id="lightHint"></p>
-      <div class="two-btn">
-        <button id="realBack" class="wide alt"><i data-i="sun" data-s="18"></i> <span>Real sun</span></button>
-        <button id="lightReset" class="wide alt"><i data-i="rotate-ccw" data-s="18"></i> <span>North-west light</span></button>
+      <div class="lightBtns">
+        <button id="realBack" class="wide alt" title="Put the sun back where it really is on the date and at the time above"><i data-i="sun" data-s="18"></i> <span>Sun at this date and time<small>where it really stands</small></span></button>
+        <button id="lightReset" class="wide alt" title="Light from the north-west, 30° high: the usual light of relief maps, which reads hills as hills"><i data-i="map" data-s="18"></i> <span>Classic map light<small>from the north-west, as on printed maps</small></span></button>
       </div>
       <div hidden><input id="az" type="range" min="0" max="359" value="315"><output id="azO"></output><input id="alt" type="range" min="5" max="90" value="30"><output id="altO"></output></div>
     </div>
