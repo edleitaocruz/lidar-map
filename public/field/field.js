@@ -1,0 +1,367 @@
+// LiDAR field: one area from LiDAR map on an iPad or phone, for the field. Relief pictures at 50 cm, 1 m heights
+// (3D model, heights, measuring), place names and geosites, the GPS position; kept offline in the browser's storage.
+// Coordinates are PT-TM06 / ETRS89 (EPSG:3763) metres throughout; the GPS position is converted to them.
+
+/* ---------- WGS84 <-> PT-TM06 (as lib/geo.mjs) ---------- */
+const a = 6378137, f = 1 / 298.257222101, e2 = 2 * f - f * f, ep2 = e2 / (1 - e2), D = Math.PI / 180;
+const lat0 = 39.66825833333333 * D, lon0 = -8.133108333333333 * D, e4 = e2 * e2, e6 = e4 * e2;
+const Mf = p => a * ((1 - e2 / 4 - 3 * e4 / 64 - 5 * e6 / 256) * p - (3 * e2 / 8 + 3 * e4 / 32 + 45 * e6 / 1024) * Math.sin(2 * p) + (15 * e4 / 256 + 45 * e6 / 1024) * Math.sin(4 * p) - (35 * e6 / 3072) * Math.sin(6 * p));
+const M0 = Mf(lat0);
+function toPT(lon, lat) {
+  const p = lat * D, N = a / Math.sqrt(1 - e2 * Math.sin(p) ** 2), T = Math.tan(p) ** 2, C = ep2 * Math.cos(p) ** 2, A = (lon * D - lon0) * Math.cos(p);
+  return [N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * A ** 5 / 120),
+    Mf(p) - M0 + N * Math.tan(p) * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * A ** 4 / 24 + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * A ** 6 / 720)];
+}
+function fromPT(x, y) {
+  const m = M0 + y, mu = m / (a * (1 - e2 / 4 - 3 * e4 / 64 - 5 * e6 / 256)), e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
+  const p1 = mu + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * Math.sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * e1 ** 4 / 32) * Math.sin(4 * mu) + (151 * e1 ** 3 / 96) * Math.sin(6 * mu) + (1097 * e1 ** 4 / 512) * Math.sin(8 * mu);
+  const s = Math.sin(p1), c = Math.cos(p1), C1 = ep2 * c * c, T1 = Math.tan(p1) ** 2, N1 = a / Math.sqrt(1 - e2 * s * s), R1 = a * (1 - e2) / (1 - e2 * s * s) ** 1.5, d = x / N1;
+  const lat = p1 - (N1 * Math.tan(p1) / R1) * (d * d / 2 - (5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * ep2) * d ** 4 / 24 + (61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 252 * ep2 - 3 * C1 * C1) * d ** 6 / 720);
+  return [(lon0 + (d - (1 + 2 * T1 + C1) * d ** 3 / 6 + (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * ep2 + 24 * T1 * T1) * d ** 5 / 120) / c) / D, lat / D];
+}
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const km = m => (m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 1 : 2)} km` : `${Math.round(m)} m`);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+const SLUG = decodeURIComponent(location.hash.slice(1)).replace(/[^a-z0-9-]/g, '');
+let meta = null, SQS = [], bbox = null;
+const V = { cx: 0, cy: 0, s: 1 };           // map centre (E, N) and pixels per metre
+const GPS = { on: false, follow: false, pos: null, head: null, watch: null };
+const MEAS = { on: false, pts: [] };
+let showNames = true, mode3d = false;
+const cv = $('#map'), ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+
+/* ---------- start ---------- */
+if (!SLUG) home(); else open(SLUG);
+window.addEventListener('hashchange', () => location.reload());
+
+async function home() {
+  $('#home').hidden = false; $('#name').textContent = 'LiDAR field';
+  const keys = (await caches.keys().catch(() => [])).filter(k => k.startsWith('pk-'));
+  if (!keys.length) return;
+  const items = [];
+  for (const k of keys) {
+    const r = await (await caches.open(k)).match(`p/${k.slice(3)}/meta.json`); if (!r) continue;
+    const m = await r.json(); items.push(`<li><a class="pack" href="#${esc(m.slug)}"><b>${esc(m.name)}</b><small>${m.squares.length} km² · made ${esc(m.made.slice(0, 10))}</small></a></li>`);
+  }
+  if (items.length) $('#kept').innerHTML = items.join('');
+}
+
+async function open(slug) {
+  busy('Opening…');
+  try { meta = await (await fetch(`p/${slug}/meta.json`)).json(); }
+  catch { busy(null); $('#home').hidden = false; $('#kept').innerHTML = '<li><p>This area could not be opened: no connection, and it was not kept on this device.</p></li>'; return; }
+  document.title = `${meta.name} · LiDAR field`; $('#name').textContent = meta.name;
+  $('#sub').textContent = `${meta.squares.length} km² · ${meta.style || 'relief'} · made ${meta.made.slice(0, 10)}`;
+  $('#tools').hidden = false; $('#scale').hidden = false;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  SQS = meta.squares.map(s => {
+    x0 = Math.min(x0, s.left); x1 = Math.max(x1, s.left + 1000); y0 = Math.min(y0, s.top - 1000); y1 = Math.max(y1, s.top);
+    const img = new Image(); img.decoding = 'async'; img.onload = () => draw(); img.src = `p/${slug}/${s.tex}`;
+    return { ...s, hf: s.h, img, h: null };
+  });
+  bbox = [x0, y0, x1, y1];
+  resize(); fit(); busy(null); draw();
+  savedUi();
+}
+function fit() { const [x0, y0, x1, y1] = bbox; V.cx = (x0 + x1) / 2; V.cy = (y0 + y1) / 2; V.s = Math.min(W / (x1 - x0), H / (y1 - y0)) * 0.9; }
+function busy(t) { $('#busy').hidden = !t; if (t) $('#busy').textContent = t; }
+
+/* ---------- heights (1 m): rows stored as differences from the row above, 2 cm steps above a base ---------- */
+async function loadHeights() {
+  const todo = SQS.filter(s => !s.h); if (!todo.length) return;
+  busy('Reading heights…');
+  try {
+    await Promise.all(todo.map(async s => {
+      const r = await fetch(`p/${meta.slug}/${s.hf}`); if (!r.ok) throw new Error(s.hf);
+      const raw = new Uint16Array(await new Response(r.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+      const n = s.n, out = new Float32Array(n * n), q = new Uint16Array(n * n);
+      for (let i = 0; i < q.length; i++) q[i] = i < n ? raw[i] : (q[i - n] + raw[i]) & 0xffff;
+      for (let i = 0; i < q.length; i++) out[i] = q[i] === 65535 ? NaN : s.base + q[i] * s.step;
+      s.h = out;
+    }));
+  } finally { busy(null); }
+}
+/** Height at E, N (bilinear on the 1 m grid), or NaN. */
+function heightAt(e, n) {
+  for (const s of SQS) {
+    if (!s.h || e < s.left || e >= s.left + 1000 || n > s.top || n <= s.top - 1000) continue;
+    const gx = e - s.left - 0.5, gy = s.top - n - 0.5, c = clamp(Math.floor(gx), 0, s.n - 2), r = clamp(Math.floor(gy), 0, s.n - 2), u = clamp(gx - c, 0, 1), v = clamp(gy - r, 0, 1);
+    const A = s.h[r * s.n + c], B = s.h[r * s.n + c + 1], C = s.h[(r + 1) * s.n + c], Dd = s.h[(r + 1) * s.n + c + 1];
+    if ([A, B, C, Dd].every(x => x === x)) return (A * (1 - u) + B * u) * (1 - v) + (C * (1 - u) + Dd * u) * v;
+    return s.h[Math.round(gy) * s.n + Math.round(gx)];
+  }
+  return NaN;
+}
+
+/* ---------- 2D map ---------- */
+const X = e => W / 2 + (e - V.cx) * V.s, Y = n => H / 2 - (n - V.cy) * V.s;
+const E = x => V.cx + (x - W / 2) / V.s, N = y => V.cy - (y - H / 2) / V.s;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+  for (const c of [cv, $('#gl')]) { c.width = W * DPR; c.height = H * DPR; }
+  if (mode3d) G3.draw(); else draw();
+}
+window.addEventListener('resize', resize);
+let drawQ = false;
+function draw() { if (!drawQ) { drawQ = true; requestAnimationFrame(() => { drawQ = false; paint(); }); } }
+function paint() {
+  if (!meta || mode3d) return;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.fillStyle = '#101311'; ctx.fillRect(0, 0, W, H);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  for (const s of SQS) if (s.img.complete && s.img.naturalWidth) ctx.drawImage(s.img, X(s.left), Y(s.top), 1000 * V.s + 0.5, 1000 * V.s + 0.5);
+  // Geosite outlines, close up
+  if (showNames && V.s > 0.12) {
+    ctx.save(); ctx.setLineDash([6, 4]); ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(206,147,216,.95)'; ctx.fillStyle = 'rgba(123,31,162,.1)';
+    for (const g of meta.geosites || []) if (g.ring) for (const r of g.ring) { ctx.beginPath(); r.forEach(([e, n], i) => (i ? ctx.lineTo(X(e), Y(n)) : ctx.moveTo(X(e), Y(n)))); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+    ctx.restore();
+  }
+  if (showNames) labels();
+  measureDraw();
+  gpsDraw();
+  scaleUi();
+}
+function labels() {
+  const boxes = [], all = [...(meta.geosites || []).map(g => ({ ...g, geo: 1, r: 1 })), ...(meta.labels || [])].sort((p, q) => (p.r || 5) - (q.r || 5));
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round';
+  for (const p of all) {
+    if (p.min && V.s < p.min) continue;
+    const x = X(p.e), y = Y(p.n); if (x < -60 || y < -20 || x > W + 60 || y > H + 20) continue;
+    const fs = p.geo ? 13 : p.r <= 2 ? 14 : 12.5;
+    ctx.font = `${p.geo || p.r <= 2 ? 700 : 600} ${fs}px -apple-system,system-ui,sans-serif`;
+    const tw = ctx.measureText(p.t).width, bx = [x - tw / 2 - 3, y - fs - 8, x + tw / 2 + 3, y + 4];
+    if (boxes.some(b => b[0] < bx[2] && b[2] > bx[0] && b[1] < bx[3] && b[3] > bx[1])) continue;
+    boxes.push(bx); p._box = bx;
+    if (p.geo) { ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 5); ctx.lineTo(x - 5, y); ctx.closePath(); ctx.fillStyle = '#ab47bc'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2; ctx.stroke(); }
+    else { ctx.beginPath(); ctx.arc(x, y, 2.6, 0, 7); ctx.fillStyle = '#1d211e'; ctx.fill(); ctx.strokeStyle = 'rgba(250,248,242,.9)'; ctx.lineWidth = 1.5; ctx.stroke(); }
+    ctx.lineWidth = 3.2; ctx.strokeStyle = 'rgba(250,248,242,.92)'; ctx.strokeText(p.t, x, y - 8);
+    ctx.fillStyle = p.geo ? '#6a1b9a' : '#1d211e'; ctx.fillText(p.t, x, y - 8);
+  }
+  labels.drawn = all.filter(p => p._box);
+}
+function scaleUi() {
+  const target = 110 / V.s, pow = 10 ** Math.floor(Math.log10(target)), step = [1, 2, 5, 10].map(k => k * pow).filter(v => v <= target).pop() || pow;
+  $('#scale').innerHTML = `${km(step)}<i style="width:${step * V.s}px"></i>`;
+}
+
+/* ---------- where you are ---------- */
+function gpsDraw() {
+  const p = GPS.pos; if (!p) return;
+  const x = X(p.e), y = Y(p.n), r = Math.max(8, p.acc * V.s);
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = 'rgba(78,161,255,.15)'; ctx.fill();
+  if (GPS.head != null) {
+    const h = (GPS.head - 90) * D; ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, 34, h - 0.45, h + 0.45); ctx.closePath();
+    const g = ctx.createRadialGradient(x, y, 4, x, y, 34); g.addColorStop(0, 'rgba(78,161,255,.6)'); g.addColorStop(1, 'rgba(78,161,255,0)'); ctx.fillStyle = g; ctx.fill();
+  }
+  ctx.beginPath(); ctx.arc(x, y, 7.5, 0, 7); ctx.fillStyle = '#4ea1ff'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+}
+function gpsStart() {
+  if (!navigator.geolocation) return card('<b>No location</b><p>This browser cannot give a position.</p>');
+  // The compass (heading) needs its own permission on iPhone and iPad, asked from this tap.
+  try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) DeviceOrientationEvent.requestPermission().then(s => s === 'granted' && compass()).catch(() => {}); else compass(); } catch {}
+  GPS.on = true; GPS.follow = true; $('#bGps').setAttribute('aria-pressed', 'true');
+  let first = true;
+  GPS.watch = navigator.geolocation.watchPosition(pos => {
+    const [e, n] = toPT(pos.coords.longitude, pos.coords.latitude); GPS.pos = { e, n, acc: pos.coords.accuracy };
+    const [x0, y0, x1, y1] = bbox, inside = e >= x0 && e <= x1 && n >= y0 && n <= y1;
+    if (first) { first = false; if (!inside) { const d = Math.hypot(clamp(e, x0, x1) - e, clamp(n, y0, y1) - n); card(`<b>You are ${km(d)} from this area</b><p>The map stays on the area; your position shows when it is in view.</p>`); GPS.follow = false; $('#bGps').setAttribute('aria-pressed', 'false'); } }
+    if (GPS.follow) { V.cx = e; V.cy = n; if (V.s < 0.5) V.s = 0.5; }
+    mode3d ? G3.draw() : draw();
+  }, err => { card(`<b>No position</b><p>${err.code === 1 ? 'Location is not allowed for this page: Settings → Privacy → Location Services → Safari Websites.' : 'The position could not be found just now.'}</p>`); gpsStop(); },
+  { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+}
+function gpsStop() { if (GPS.watch != null) navigator.geolocation.clearWatch(GPS.watch); GPS.on = GPS.follow = false; GPS.watch = null; $('#bGps').setAttribute('aria-pressed', 'false'); }
+function compass() { window.addEventListener('deviceorientation', e => { const h = e.webkitCompassHeading ?? (e.absolute && e.alpha != null ? 360 - e.alpha : null); if (h != null) { GPS.head = h; if (GPS.pos) (mode3d ? null : draw()); } }, true); }
+$('#bGps').onclick = () => { if (!GPS.on) gpsStart(); else if (!GPS.follow && GPS.pos) { GPS.follow = true; $('#bGps').setAttribute('aria-pressed', 'true'); V.cx = GPS.pos.e; V.cy = GPS.pos.n; draw(); } else gpsStop(); };
+
+/* ---------- a tap: what is here ---------- */
+async function tapAt(x, y) {
+  const e = E(x), n = N(y);
+  if (MEAS.on) { await loadHeights(); MEAS.pts.push([e, n]); measureUi(); draw(); return; }
+  const hit = (labels.drawn || []).find(p => p.geo && x >= p._box[0] && x <= p._box[2] && y >= p._box[1] && y <= p._box[3] + 8);
+  if (hit) return card(`<b>${esc(hit.t)}</b><p>${hit.kind === 'geodiversity site' ? 'Geodiversity site' : 'Geosite'}${hit.rel ? ` · ${esc(String(hit.rel).toLowerCase())} relevance` : ''}${hit.where ? ` · ${esc(hit.where)}` : ''}</p>${hit.link ? `<p><a href="${esc(hit.link)}" target="_blank" rel="noopener">Its record</a> (needs a connection)</p>` : ''}`);
+  await loadHeights();
+  const h = heightAt(e, n), [lon, lat] = fromPT(e, n);
+  const you = GPS.pos ? ` · ${km(Math.hypot(e - GPS.pos.e, n - GPS.pos.n))} from you` : '';
+  card(`<b>${h === h ? `${h.toFixed(1)} m` : 'Outside the area'}</b><p>${lat.toFixed(5)}° N, ${Math.abs(lon).toFixed(5)}° W${you}</p>`);
+}
+function card(html) { const c = $('#card'); if (!html) { c.hidden = true; return; } c.innerHTML = `<button class="x" aria-label="Close">×</button>${html}`; c.hidden = false; c.querySelector('.x').onclick = () => { c.hidden = true; if (MEAS.on) measureSet(false); }; }
+
+/* ---------- measuring ---------- */
+function measureSet(on) { MEAS.on = on; MEAS.pts = []; $('#bMeasure').setAttribute('aria-pressed', on); if (on) measureUi(); else card(null); draw(); }
+function measureUi() {
+  const p = MEAS.pts; let d = 0, up = 0, down = 0, prev = null;
+  for (let i = 1; i < p.length; i++) {
+    const [e0, n0] = p[i - 1], [e1, n1] = p[i], L = Math.hypot(e1 - e0, n1 - n0); d += L;
+    for (let k = 0; k <= Math.ceil(L); k++) { const t = L ? k / Math.ceil(L) : 0, h = heightAt(e0 + (e1 - e0) * t, n0 + (n1 - n0) * t); if (h === h) { if (prev !== null) { if (h > prev) up += h - prev; else down += prev - h; } prev = h; } }
+  }
+  card(p.length < 2 ? `<b>Measure</b><p>Tap points on the map${p.length ? ' — one more at least' : ''}.</p>`
+    : `<b>${km(d)}</b><p>Climb ${Math.round(up)} m · descent ${Math.round(down)} m (along the ground, from the 1 m heights)</p><div class="row"><button class="btn alt" id="mUndo">Undo</button><button class="btn alt" id="mClear">Clear</button></div>`);
+  $('#mUndo') && ($('#mUndo').onclick = () => { MEAS.pts.pop(); measureUi(); draw(); });
+  $('#mClear') && ($('#mClear').onclick = () => { MEAS.pts = []; measureUi(); draw(); });
+}
+function measureDraw() {
+  const p = MEAS.pts; if (!p.length) return;
+  ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.setLineDash([]); ctx.beginPath(); p.forEach(([e, n], i) => (i ? ctx.lineTo(X(e), Y(n)) : ctx.moveTo(X(e), Y(n)))); ctx.stroke();
+  for (const [e, n] of p) { ctx.beginPath(); ctx.arc(X(e), Y(n), 5, 0, 7); ctx.fillStyle = '#dcc196'; ctx.fill(); ctx.strokeStyle = '#1f1d1a'; ctx.lineWidth = 2; ctx.stroke(); }
+}
+$('#bMeasure').onclick = () => measureSet(!MEAS.on);
+$('#bLabels').onclick = () => { showNames = !showNames; $('#bLabels').setAttribute('aria-pressed', showNames); mode3d ? G3.draw() : draw(); };
+
+/* ---------- touch: pan, pinch, tap (2D) ---------- */
+{
+  const pts = new Map(); let tap = null, pinch = null;
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); tap = pts.size === 1 ? { x: e.clientX, y: e.clientY, moved: false, t: performance.now() } : null; pinch = null; });
+  cv.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return; const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 1) {
+      if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 6) tap.moved = true;
+      if (!tap || tap.moved) { V.cx -= (e.clientX - px) / V.s; V.cy += (e.clientY - py) / V.s; GPS.follow = false; $('#bGps').setAttribute('aria-pressed', GPS.on && GPS.follow); draw(); }
+    } else if (pts.size === 2) {
+      const [[ax, ay], [bx, by]] = [...pts.values()], mx = (ax + bx) / 2, my = (ay + by) / 2, d = Math.hypot(ax - bx, ay - by);
+      if (pinch) { const e0 = E(pinch.mx), n0 = N(pinch.my); V.s = clamp(V.s * d / pinch.d, 0.01, 12); V.cx = e0 - (mx - W / 2) / V.s; V.cy = n0 + (my - H / 2) / V.s; draw(); }
+      pinch = { mx, my, d }; GPS.follow = false;
+    }
+  });
+  const up = e => { if (tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') tapAt(e.clientX, e.clientY); pts.delete(e.pointerId); if (pts.size < 2) pinch = null; tap = null; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', e => { e.preventDefault(); const e0 = E(e.clientX), n0 = N(e.clientY); V.s = clamp(V.s * Math.exp(-e.deltaY * 0.0015), 0.01, 12); V.cx = e0 - (e.clientX - W / 2) / V.s; V.cy = n0 + (e.clientY - H / 2) / V.s; draw(); }, { passive: false });
+}
+
+/* ---------- 3D ---------- */
+const G3 = (() => {
+  const c = $('#gl'); let gl = null, prog, meshes = [], cam = { yaw: 0, pitch: 0.75, dist: 3000, tx: 0, ty: 0, tz: 0 }, ex = 1, o = [0, 0], zMid = 0, U;
+  const VS = `#version 300 es
+  in vec3 p; in vec2 uv; uniform mat4 M; out vec2 v; out float fz;
+  void main(){ v = uv; gl_Position = M * vec4(p, 1.0); fz = gl_Position.w; }`;
+  const FS = `#version 300 es
+  precision highp float; in vec2 v; in float fz; uniform sampler2D t; uniform vec4 col; uniform float far; out vec4 o;
+  void main(){ vec4 c = col.a > 0.0 ? col : texture(t, v); float fog = clamp((fz - far * 0.55) / (far * 0.6), 0.0, 0.6); o = vec4(mix(c.rgb, vec3(0.063,0.075,0.067), fog), 1.0); }`;
+  function init() {
+    gl = c.getContext('webgl2', { antialias: true }); if (!gl) return false;
+    const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); return x; };
+    prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
+    U = { M: gl.getUniformLocation(prog, 'M'), col: gl.getUniformLocation(prog, 'col'), far: gl.getUniformLocation(prog, 'far') };
+    return true;
+  }
+  async function build() {
+    await loadHeights(); busy('Building the 3D model…'); await new Promise(r => setTimeout(r, 30));
+    for (const m of meshes) { gl.deleteVertexArray(m.vao); gl.deleteTexture(m.tex); }
+    meshes = [];
+    // About 2.5 million points at most, so an iPad keeps it smooth.
+    const st = Math.max(1, Math.ceil(Math.sqrt(SQS.length * 1e6 / 2.5e6)));
+    const [x0, y0, x1, y1] = bbox; o = [(x0 + x1) / 2, (y0 + y1) / 2];
+    let lo = Infinity, hi = -Infinity; for (const s of SQS) for (let i = 0; i < s.h.length; i += 97) { const v = s.h[i]; if (v === v) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+    zMid = (lo + hi) / 2;
+    for (const s of SQS) {
+      const n = Math.floor((s.n - 1) / st) + 1, pos = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2), ok = new Uint8Array(n * n);
+      for (let r = 0; r < n; r++) for (let q = 0; q < n; q++) {
+        const gr = Math.min(s.n - 1, r * st), gc = Math.min(s.n - 1, q * st), h = s.h[gr * s.n + gc], i = r * n + q;
+        ok[i] = h === h ? 1 : 0;
+        pos[i * 3] = s.left + gc + 0.5 - o[0]; pos[i * 3 + 1] = ((h === h ? h : lo) - zMid) * ex; pos[i * 3 + 2] = -(s.top - gr - 0.5 - o[1]);
+        uv[i * 2] = (gc + 0.5) / s.n; uv[i * 2 + 1] = (gr + 0.5) / s.n;
+      }
+      const idx = [];
+      for (let r = 0; r < n - 1; r++) for (let q = 0; q < n - 1; q++) { const i = r * n + q; if (ok[i] && ok[i + 1] && ok[i + n] && ok[i + n + 1]) idx.push(i, i + n, i + 1, i + 1, i + n, i + n + 1); }
+      const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+      const buf = (data, loc, k) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); const L = gl.getAttribLocation(prog, loc); gl.enableVertexAttribArray(L); gl.vertexAttribPointer(L, k, gl.FLOAT, false, 0, 0); };
+      buf(pos, 'p', 3); buf(uv, 'uv', 2);
+      const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.STATIC_DRAW);
+      const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, s.img); gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      meshes.push({ vao, tex, count: idx.length });
+    }
+    cam.dist = Math.max(x1 - x0, y1 - y0) * 1.1; cam.tx = 0; cam.tz = 0; cam.ty = 0;
+    busy(null);
+  }
+  const mul = (A, B) => { const o = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += A[k * 4 + j] * B[i * 4 + k]; o[i * 4 + j] = s; } return o; };
+  function matrix() {
+    const asp = W / H, fov = 0.9, near = Math.max(1, cam.dist / 200), far = cam.dist * 6, t = 1 / Math.tan(fov / 2);
+    const P = new Float32Array([t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]);
+    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch), cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+    const eye = [cam.tx + cam.dist * cp * sy, cam.ty + cam.dist * sp, cam.tz + cam.dist * cp * cy];
+    const fwd = [cam.tx - eye[0], cam.ty - eye[1], cam.tz - eye[2]], fl = Math.hypot(...fwd); fwd.forEach((v, i) => (fwd[i] = v / fl));
+    const rt = [-fwd[2], 0, fwd[0]], rl = Math.hypot(...rt); rt.forEach((v, i) => (rt[i] = v / rl));
+    const upv = [rt[1] * fwd[2] - rt[2] * fwd[1], rt[2] * fwd[0] - rt[0] * fwd[2], rt[0] * fwd[1] - rt[1] * fwd[0]];
+    const Vm = new Float32Array([rt[0], upv[0], -fwd[0], 0, rt[1], upv[1], -fwd[1], 0, rt[2], upv[2], -fwd[2], 0,
+      -(rt[0] * eye[0] + rt[1] * eye[1] + rt[2] * eye[2]), -(upv[0] * eye[0] + upv[1] * eye[1] + upv[2] * eye[2]), fwd[0] * eye[0] + fwd[1] * eye[1] + fwd[2] * eye[2], 1]);
+    return { M: mul(P, Vm), far };
+  }
+  function draw() {
+    if (!gl || !mode3d) return;
+    gl.viewport(0, 0, c.width, c.height); gl.clearColor(0.063, 0.075, 0.067, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+    gl.useProgram(prog); const { M, far } = matrix(); gl.uniformMatrix4fv(U.M, false, M); gl.uniform1f(U.far, far); gl.uniform4f(U.col, 0, 0, 0, 0);
+    for (const m of meshes) { gl.bindVertexArray(m.vao); gl.bindTexture(gl.TEXTURE_2D, m.tex); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0); }
+    // You: a blue post standing on the ground.
+    if (GPS.pos) {
+      const h = heightAt(GPS.pos.e, GPS.pos.n);
+      if (h === h) {
+        const x = GPS.pos.e - o[0], z = -(GPS.pos.n - o[1]), y = (h - zMid) * ex, L = cam.dist / 25, w = cam.dist / 600;
+        const pts = new Float32Array([x - w, y, z, x + w, y, z, x - w, y + L, z, x + w, y, z, x + w, y + L, z, x - w, y + L, z, x, y, z - w, x, y, z + w, x, y + L, z - w, x, y, z + w, x, y + L, z + w, x, y + L, z - w]);
+        const vao = gl.createVertexArray(); gl.bindVertexArray(vao); const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, pts, gl.STREAM_DRAW);
+        const Lp = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(Lp); gl.vertexAttribPointer(Lp, 3, gl.FLOAT, false, 0, 0);
+        gl.uniform4f(U.col, 0.31, 0.63, 1, 1); gl.drawArrays(gl.TRIANGLES, 0, 12); gl.deleteBuffer(b); gl.deleteVertexArray(vao);
+      }
+    }
+  }
+  async function enter() {
+    if (!gl && !init()) { card('<b>3D is not available</b><p>This browser has WebGL 2 turned off.</p>'); return false; }
+    c.style.display = 'block'; resize();
+    if (!meshes.length) await build();
+    draw(); return true;
+  }
+  function leave() { c.style.display = 'none'; }
+  // Touch: one finger turns the view, two pinch (zoom) and move (pan).
+  const pts = new Map(); let pinch = null;
+  c.addEventListener('pointerdown', e => { c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); pinch = null; });
+  c.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return; const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 1) { cam.yaw -= (e.clientX - px) * 0.006; cam.pitch = clamp(cam.pitch + (e.clientY - py) * 0.005, 0.08, 1.5); draw(); }
+    else if (pts.size === 2) {
+      const [[ax, ay], [bx, by]] = [...pts.values()], mx = (ax + bx) / 2, my = (ay + by) / 2, d = Math.hypot(ax - bx, ay - by);
+      if (pinch) {
+        cam.dist = clamp(cam.dist * pinch.d / d, 30, 40000);
+        const k = cam.dist / H, dx = (mx - pinch.mx) * k, dy = (my - pinch.my) * k, cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+        cam.tx -= dx * cy + dy * sy; cam.tz -= -dx * sy + dy * cy; draw();
+      }
+      pinch = { mx, my, d };
+    }
+  });
+  const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
+  c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
+  c.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clamp(cam.dist * Math.exp(e.deltaY * 0.0015), 30, 40000); draw(); }, { passive: false });
+  return { enter, leave, draw, exag: v => { ex = v; meshes = []; } };
+})();
+$('#b3d').onclick = async () => {
+  if (MEAS.on) measureSet(false);
+  mode3d = !mode3d; $('#b3d').setAttribute('aria-pressed', mode3d); cv.style.display = mode3d ? 'none' : 'block';
+  if (mode3d) { if (!(await G3.enter())) { mode3d = false; cv.style.display = 'block'; $('#b3d').setAttribute('aria-pressed', false); } }
+  else { G3.leave(); draw(); }
+  $('#bMeasure').hidden = mode3d;
+};
+
+/* ---------- offline: keep the package in this browser ---------- */
+const packFiles = () => [`p/${meta.slug}/meta.json`, ...meta.squares.flatMap(s => [`p/${meta.slug}/${s.tex}`, `p/${meta.slug}/${s.h}`])];
+async function savedUi() {
+  const c = await caches.open(`pk-${meta.slug}`), have = await Promise.all(packFiles().map(f => c.match(f)));
+  const kept = have.every(Boolean); $('#bSave').setAttribute('aria-pressed', kept); $('#bSave').dataset.kept = kept ? '1' : '';
+  return kept;
+}
+$('#bSave').onclick = async () => {
+  if ($('#bSave').dataset.kept) return card(`<b>Kept on this device</b><p>This area opens without a connection, from this address or the Home Screen.</p><div class="row"><button class="btn alt" id="forget">Remove from this device</button></div>`) || ($('#forget').onclick = async () => { await caches.delete(`pk-${meta.slug}`); savedUi(); card('<b>Removed</b><p>It still opens online.</p>'); });
+  const files = packFiles(), c = await caches.open(`pk-${meta.slug}`); let done = 0, bytes = 0;
+  try {
+    for (const f of files) {
+      busy(`Keeping for offline use… ${Math.round(done / files.length * 100)}%`);
+      const r = await fetch(f, { cache: 'reload' }); if (!r.ok) throw new Error(f);
+      const b = await r.clone().arrayBuffer(); bytes += b.byteLength; await c.put(f, r); done++;
+    }
+    try { await navigator.storage?.persist?.(); } catch {}
+    busy(null); savedUi(); card(`<b>Kept for offline use</b><p>${(bytes / 1e6).toFixed(0)} MB on this device. It now opens without a connection.</p>`);
+  } catch { busy(null); card('<b>Could not keep it</b><p>The connection dropped or the device is out of space. Try again on Wi-Fi.</p>'); }
+};

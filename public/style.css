@@ -362,3 +362,7 @@ button.fold:hover h2{color:var(--blueInk)}
 .rng.ticked.idle output,.rng.ticked.idle input{opacity:.55}
 #lightSec .two-btn{display:flex;gap:8px}
 #lightSec .two-btn button{flex:1;white-space:nowrap}
+.files .tokrow{display:flex;gap:6px;margin:6px 8px}
+.files .tokrow input{flex:1;min-width:0;height:36px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink);padding:0 10px;font:inherit}
+.files .tokrow button{flex:none}
+.files code.link{word-break:break-all;user-select:all}

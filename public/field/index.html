@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="LiDAR field">
+<meta name="theme-color" content="#1f1d1a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>LiDAR field</title>
+<style>
+  :root{--panel:#1f1d1a;--field:#2b2824;--line:#433e37;--ink:#ece6dc;--mute:#a89f92;--acc:#dcc196;--accTint:rgba(220,193,150,.16);--red:#ef8f7f;--gps:#4ea1ff;
+    --safeT:env(safe-area-inset-top);--safeB:env(safe-area-inset-bottom);--safeL:env(safe-area-inset-left);--safeR:env(safe-area-inset-right);color-scheme:dark}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:#101311;color:var(--ink);font:15px/1.4 -apple-system,system-ui,Roboto,sans-serif;overflow:hidden;overscroll-behavior:none}
+  canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+  #gl{display:none}
+  .bar{position:fixed;left:calc(10px + var(--safeL));right:calc(10px + var(--safeR));top:calc(10px + var(--safeT));display:flex;gap:8px;align-items:center;pointer-events:none}
+  .bar>*{pointer-events:auto}
+  .title{background:var(--panel);border-radius:14px;padding:8px 14px;box-shadow:0 2px 8px rgba(0,0,0,.4);min-width:0;flex:1}
+  .title b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .title small{color:var(--mute);font-size:12.5px}
+  .tools{position:fixed;right:calc(10px + var(--safeR));top:calc(80px + var(--safeT));display:flex;flex-direction:column;gap:8px}
+  button{font:inherit;color:inherit}
+  .tb{width:48px;height:48px;border-radius:14px;border:0;background:var(--panel);color:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.4);display:grid;place-items:center;font-weight:600;font-size:14px}
+  .tb[aria-pressed=true]{background:var(--acc);color:var(--panel)}
+  .tb svg{width:22px;height:22px}
+  .card{position:fixed;left:calc(10px + var(--safeL));bottom:calc(10px + var(--safeB));max-width:min(420px,calc(100% - 20px));background:var(--panel);border-radius:16px;padding:12px 44px 12px 14px;box-shadow:0 2px 12px rgba(0,0,0,.5);font-size:14px}
+  .card .x{position:absolute;right:6px;top:6px;width:34px;height:34px;border:0;border-radius:10px;background:none;color:var(--mute);font-size:20px}
+  .card b{display:block;font-size:15.5px;margin-bottom:2px}
+  .card p{margin:2px 0;color:var(--mute)}
+  .card a{color:var(--acc)}
+  .card .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .btn{border:0;border-radius:12px;padding:10px 14px;background:var(--acc);color:var(--panel);font-weight:600}
+  .btn.alt{background:var(--field);color:var(--ink)}
+  .scale{position:fixed;right:calc(70px + var(--safeR));bottom:calc(14px + var(--safeB));font-size:12px;color:#fff;text-shadow:0 1px 2px #000;text-align:right}
+  .scale i{display:block;height:4px;border:2px solid #fff;border-top:0;margin-top:2px}
+  #home{position:fixed;inset:0;overflow:auto;padding:calc(30px + var(--safeT)) 22px 40px;background:var(--panel)}
+  #home h1{font-size:24px;margin:0 0 6px}
+  #home p{color:var(--mute)}
+  #home li{list-style:none;margin:10px 0}
+  #home ul{padding:0}
+  #home a.pack{display:block;padding:14px 16px;background:var(--field);border-radius:14px;color:var(--ink);text-decoration:none}
+  #home a.pack small{display:block;color:var(--mute)}
+  .busy{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--panel);padding:14px 18px;border-radius:14px;box-shadow:0 2px 12px rgba(0,0,0,.5)}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="map"></canvas>
+<canvas id="gl"></canvas>
+<div class="bar"><div class="title" id="title"><b id="name">LiDAR field</b><small id="sub"></small></div></div>
+<div class="tools" id="tools" hidden>
+  <button class="tb" id="bGps" aria-pressed="false" aria-label="Where am I"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+  <button class="tb" id="b3d" aria-pressed="false" aria-label="3D">3D</button>
+  <button class="tb" id="bMeasure" aria-pressed="false" aria-label="Measure"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2M11.5 9.5l2-2M8.5 6.5l2-2M17.5 15.5l2-2"/></svg></button>
+  <button class="tb" id="bLabels" aria-pressed="true" aria-label="Names">Aa</button>
+  <button class="tb" id="bSave" aria-label="Keep for offline use"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 10l5 5 5-5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg></button>
+</div>
+<div class="scale" id="scale" hidden></div>
+<div class="card" id="card" hidden></div>
+<div class="busy" id="busy" hidden></div>
+<div id="home" hidden>
+  <h1>LiDAR field</h1>
+  <p>Areas from LiDAR map, for the field: relief, 3D, names and geosites, where you are, and measuring. They work offline once kept on this device.</p>
+  <h3>Kept on this device</h3>
+  <ul id="kept"><li><p>None yet. Open an area's link from your Mac, then tap the download button to keep it.</p></li></ul>
+  <p style="font-size:13px">Tip: in Safari, Share → Add to Home Screen makes this an app that opens without the address bar.</p>
+</div>
+<script type="module" src="field.js"></script>
+</body>
+</html>

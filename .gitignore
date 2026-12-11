@@ -5,3 +5,5 @@ __pycache__/
 data/
 .dgt-login.json
 dgt-pages/
+.netlify-token
+.netlify-field-site

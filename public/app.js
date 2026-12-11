@@ -1570,8 +1570,82 @@ function drawAreas(ctx) {
 }
 
 const mbText = mb => (mb >= 1000 ? (mb / 1000).toFixed(1) + ' GB' : Math.max(1, Math.round(mb)) + ' MB');
-let menuOpen = null, dropAsk = null, filesOpen = null, filesInfo = null, joinOpen = null, joinAsk = null;   // filesInfo: {id, sheets, folder, local, saving, saved, err}
+let menuOpen = null, dropAsk = null, filesOpen = null, filesInfo = null, joinOpen = null, joinAsk = null, fieldOpen = null, FIELD = {};   // filesInfo: {id, sheets, folder, local, saving, saved, err}
 /** The area's DGT sheets by name, and saving them as GeoTIFFs in a folder on this computer. */
+/* ---------- Send to iPad: the area as a package for the field viewer (public/field), built square by square ---------- */
+function fieldBlock(a) {
+  const f = FIELD[a.id] || {}, n = a.cells.filter(c => c.n).length || a.cells.length;
+  const style = $(`#modes [data-m="${S.mode}"]`)?.textContent || 'Hillshade';
+  if (f.err) return `<div class="files"><p class="hint warn">${esc(f.err)}</p><button data-fieldgo="${esc(a.id)}">${ico('rotate-ccw', 18)}Try again</button></div>`;
+  if (f.busy) return `<div class="files"><p class="hint">${esc(f.busy)}</p></div>`;
+  if (f.url) return `<div class="files"><p class="hint ok">${ico('circle-check', 16)} On the iPad, open:</p><p><code class="link">${esc(f.url)}</code></p>
+    <button data-fieldcopy="${esc(a.id)}">${ico('copy', 18)}Copy the link</button><p class="hint">With the Mac and iPad on the same Apple account, it pastes straight into Safari on the iPad. There, tap the download button to keep it for offline use, and Share → Add to Home Screen for an app icon.</p></div>`;
+  if (f.made) return `<div class="files"><p class="hint ok">${ico('circle-check', 16)} Package made: ${f.made.squares} squares, ${(f.made.bytes / 1e6).toFixed(0)} MB.</p>
+    ${f.canPublish ? `<button data-fieldpub="${esc(a.id)}">${ico('arrow-right', 18)}Publish for the iPad</button><p class="hint">Sends it to your Netlify site “${esc(f.site || 'lidar-field')}” (made the first time). Anyone with the link could open it; the link is hard to guess and the site lists nothing.</p>`
+      : `<p class="hint">To publish it for the iPad, the app needs a Netlify access token, once. Make one at <a href="https://app.netlify.com/user/applications#personal-access-tokens" target="_blank" rel="noopener">Netlify → User settings → Applications</a> (New access token), then paste it here. It is kept on this Mac only.</p>
+        <div class="tokrow"><input type="password" id="nlTok" placeholder="Netlify access token" autocomplete="off"><button data-fieldtok="${esc(a.id)}">${ico('check', 18)}Save</button></div>`}
+    <button data-fieldgo="${esc(a.id)}">${ico('rotate-ccw', 18)}Make it again</button></div>`;
+  return `<div class="files"><p class="hint">A package of this area for an iPad or phone in the field: the relief as you see it now (${esc(style)}${S.real ? ', real sun' : ''}) at 50 cm, a 3D model, heights, place names and geosites, your GPS position and measuring, also offline. About ${Math.round(n * 1.8)} MB.</p>
+    <button data-fieldgo="${esc(a.id)}">${ico('download', 18)}Make the package</button></div>`;
+}
+/** Shades one square's 50 cm grid (w × w with a margin) in the current style and light; NaN stays transparent. */
+function shadeSquare(z, w, other) {
+  const p = plan(), mode = p.mode, d = new Uint8ClampedArray(w * w * 4);
+  let field = null, lohi = null;
+  if (HORIZON[mode]) field = horizonField(z, w, w, 0.5, clamp(Math.round(S.hr / 0.5), 3, 64), mode === 'svf' ? 'svf' : mode === 'rrim' ? 'rrim' : S.opn);
+  else if (mode === 'lrm') field = lrmField(z, w, w, Math.max(1, Math.round(S.r / 0.5)));
+  else if (mode === 'chm') field = z;
+  if (mode === 'elev') lohi = range(z);
+  shadeGrid(d, w, w, 0, w, z, mode, 0.5, other, field, lohi);
+  return d;
+}
+async function makeField(a) {
+  const st = FIELD[a.id] = { busy: 'Planning…' }; ui();
+  const get = (u, o) => fetch(u, o).then(async r => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `error ${r.status}`); return r; });
+  try {
+    const plan0 = await (await get('/api/field', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: a.id }) })).json();
+    if (!plan0.squares.length) throw new Error('This area has no stored sheets yet: load it first.');
+    const p = plan(), wantTrees = p.main === 'dsm' || p.other === 'dsm' || S.mode === 'chm';
+    const m = clamp(Math.max(2, HORIZON[p.mode] ? Math.round(S.hr / 0.5) : 0, p.mode === 'lrm' ? Math.round(S.r / 0.5) : 0), 2, 64), w = 2000 + 2 * m;
+    const cv = document.createElement('canvas'); cv.width = cv.height = 2000; const cx = cv.getContext('2d');
+    const tmp = document.createElement('canvas'); tmp.width = tmp.height = w; const tx = tmp.getContext('2d');
+    let i = 0;
+    for (const q of plan0.squares) {
+      st.busy = `Drawing the relief: square ${++i} of ${plan0.squares.length}…`; ui();
+      const grid = async surf => new Float32Array(await (await get(`/api/field?id=${encodeURIComponent(a.id)}&sq=${q.sq}&surf=${surf}&m=${m}`)).arrayBuffer());
+      const trees = wantTrees && q.trees;
+      const mainZ = await grid(trees && (p.main === 'dsm' || S.mode === 'chm') ? 'MDS' : 'MDT');
+      const other = trees && S.mode === 'chm' ? await grid('MDT') : null;
+      const d = shadeSquare(mainZ, w, other);
+      tx.putImageData(new ImageData(d, w, w), 0, 0);
+      cx.fillStyle = S.bg; cx.fillRect(0, 0, 2000, 2000); cx.drawImage(tmp, m, m, 2000, 2000, 0, 0, 2000, 2000);
+      const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.86));
+      await get(`/api/field?id=${encodeURIComponent(a.id)}&sq=${q.sq}`, { method: 'PUT', body: blob });
+      await new Promise(r => setTimeout(r, 0));
+    }
+    st.busy = 'Adding heights, names and geosites…'; ui();
+    // Names and geosites over the area, with lon/lat (the server turns them into PT-TM06).
+    const b = boxOf(a.cells.flatMap(c => ringToMerc(c.ring))), lat = yToLat((b[1] + b[3]) / 2), pxm = z => 256 * 2 ** z / (40075016.7 * Math.cos(lat * D2R));
+    const n2 = 2 ** LBL_Z, tw = WORLD / n2, labels = [];
+    for (let tyy = Math.floor((HALF - b[3]) / tw); tyy <= Math.floor((HALF - b[1]) / tw); tyy++) for (let txx = Math.floor((b[0] + HALF) / tw); txx <= Math.floor((b[2] + HALF) / tw); txx++) {
+      try { const j = await (await fetch(`/api/labels?x=${txx}&y=${tyy}`)).json(); for (const it of j.items || []) if (PLACE_RANK[it.kind]) labels.push({ t: it.kind === 'peak' && it.ele ? `${it.name} ${Math.round(it.ele)} m` : it.name, kind: it.kind, lon: it.lon, lat: it.lat, r: PLACE_RANK[it.kind][0], min: +pxm(PLACE_RANK[it.kind][1]).toFixed(4) }); } catch {}
+    }
+    const inB = (lo, la) => { const x = lonToX(lo), y = latToY(la); return x >= b[0] - 500 && x <= b[2] + 500 && y >= b[1] - 500 && y <= b[3] + 500; };
+    const geosites = GEO.items.filter(g => inB(g.lon, g.lat)).map(g => ({ t: g.name, kind: g.kind, rel: g.rel, where: [g.muni, g.island].filter(Boolean).join(', '), link: g.link, lon: g.lon, lat: g.lat, area: g.area }));
+    const r = await (await get('/api/field', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ finish: a.id, meta: { style: $(`#modes [data-m="${S.mode}"]`)?.textContent || 'Hillshade', real: S.real ? { doy: S.doy, tm: S.tm } : null, labels: labels.filter(l => inB(l.lon, l.lat)), geosites } }) })).json();
+    const s2 = await (await fetch('/api/field?status=1')).json();
+    FIELD[a.id] = { made: r, slug: r.slug, canPublish: s2.publish, site: s2.site };
+  } catch (e) { FIELD[a.id] = { err: `Could not make the package: ${e.message}` }; }
+  ui();
+}
+async function publishField(a) {
+  const f = FIELD[a.id]; f.busy = 'Publishing (only new or changed files are sent)…'; ui();
+  const r = await fetch('/api/field', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ publish: true }) }).then(r => r.json()).catch(e => ({ error: e.message }));
+  f.busy = null;
+  if (r.error) f.err = r.error; else f.url = `${r.url}/#${f.slug}`;
+  ui();
+}
+
 function filesBlock(a) {
   const f = filesInfo && filesInfo.id === a.id ? filesInfo : null;
   if (!f || !f.sheets) return `<div class="files"><p class="hint">Listing the sheets…</p></div>`;
@@ -1655,6 +1729,8 @@ function areaUi() {
       <button data-edit="${esc(a.id)}">${ico('grid-2x2', 18)}Change squares</button>
       ${a.treesPart ? `<button data-trees="${esc(a.id)}">${ico('trees', 18)}Add trees to the rest</button>` : ''}
       ${a.trees ? `<button data-drop="${esc(a.id)}"${dropAsk === a.id ? ' class="danger"' : ''}>${ico('trees', 18)}${dropAsk === a.id ? `Tap again: remove trees${a.ownTrees ? ` (frees ≈ ${mbText(mb)})` : ''}` : 'Remove trees'}</button>` : `<button data-trees="${esc(a.id)}">${ico('trees', 18)}Add trees</button>`}
+      <button data-field="${esc(a.id)}" aria-expanded="${fieldOpen === a.id}">${ico('tablet', 18)}Send to iPad…</button>
+      ${fieldOpen === a.id ? fieldBlock(a) : ''}
       ${areas.some(b => b.id !== a.id && b.src === a.src) ? `<button data-join="${esc(a.id)}" aria-expanded="${joinOpen === a.id}">${ico('layers', 18)}Join with another area…</button>` : ''}
       ${joinOpen === a.id ? joinBlock(a) : ''}
       <button data-files="${esc(a.id)}" aria-expanded="${filesOpen === a.id}">${ico('file-down', 18)}Files (GeoTIFF)</button>
@@ -2325,7 +2401,7 @@ $('#editBtn').onclick = () => {
 $('#areaList').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.cancel) { $('#areaList .confirm')?.remove(); return ui(); }
-  const d = b.dataset, a = areas.find(x => x.id === (d.go || d.a3 || d.del || d.home || d.ren || d.delx || d.delk || d.menu || d.edit || d.trees || d.drop || d.files || d.save || d.reveal || d.copy || d.join || d.joinwith)); if (!a) return;
+  const d = b.dataset, a = areas.find(x => x.id === (d.go || d.a3 || d.del || d.home || d.ren || d.delx || d.delk || d.menu || d.edit || d.trees || d.drop || d.files || d.save || d.reveal || d.copy || d.join || d.joinwith || d.field || d.fieldgo || d.fieldpub || d.fieldcopy || d.fieldtok)); if (!a) return;
   const post = body => fetch('/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json()).catch(() => ({ error: 'The app is not answering. Is it still running in Terminal?' }));
   if (d.files) {
     filesOpen = filesOpen === a.id ? null : a.id; ui();
@@ -2345,6 +2421,15 @@ $('#areaList').onclick = async e => {
     return;
   }
   if (d.menu) { menuOpen = menuOpen === a.id ? null : a.id; dropAsk = null; filesOpen = null; joinOpen = null; joinAsk = null; return ui(); }
+  if (d.field) { fieldOpen = fieldOpen === a.id ? null : a.id; joinOpen = null; filesOpen = null; return ui(); }
+  if (d.fieldgo) return makeField(a);
+  if (d.fieldpub) return publishField(a);
+  if (d.fieldtok) {
+    const r = await fetch('/api/field', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: $('#nlTok').value }) }).then(r => r.json()).catch(e => ({ error: e.message }));
+    if (r.error) { alertNote(r.error); return; }
+    FIELD[a.id].canPublish = true; return ui();
+  }
+  if (d.fieldcopy) { try { await navigator.clipboard.writeText(FIELD[a.id].url); alertNote('Link copied.'); } catch { alertNote(FIELD[a.id].url); } return; }
   if (d.join) { joinOpen = joinOpen === a.id ? null : a.id; joinAsk = null; filesOpen = null; return ui(); }
   if (d.joinwith) {
     const other = areas.find(x => x.id === d.other); if (!other) return;

@@ -75,6 +75,18 @@ OpenStreetMap (caves, outcrops and fossil sites, named rocks, arches, cliffs, go
 close up as hollow diamonds.
 
 Settings also shows what is stored (bare earth and trees separately) and can delete 50 cm sheets no saved area uses, or all 2 m terrain.
+**Send to iPad** (area menu ⋮ → Send to iPad…) packs a loaded area for the field: the relief as it looks now (style,
+light, colours) as 50 cm pictures, 1 m heights (3D model, heights on tap, measuring with climb and descent), place
+names and geosites. The package is written to `data/field/p/<area>/` (about 1–2 MB per square) and opens in a small
+viewer (`public/field/`) that shows your GPS position and compass heading, and keeps the area offline on the device.
+- **Publish** sends the viewer and all packages to a Netlify site of their own, `lidar-field` (made on first use,
+  `NETLIFY_FIELD_SITE` to choose another). It needs a Netlify personal access token, pasted once into the app
+  (kept in `.netlify-token`, readable only by your account; or set `NETLIFY_AUTH_TOKEN`). Only new or changed files
+  are uploaded.
+- The site has no list of packages: each opens only from its own link (`…netlify.app/#<area>`). On the iPad, open
+  the link in Safari, tap the download button to keep it offline, and Share → Add to Home Screen for an app icon.
+- GPS needs the https link (Safari gives positions only to secure pages); the compass asks its own permission.
+
 Your areas are listed by district (Portugal's 18 districts, Açores and Madeira; elsewhere the region), alphabetically,
 and by name within each. The district is worked out once from the area's middle and saved with it.
 
