@@ -53,9 +53,11 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 .next .act{font-weight:500;color:var(--blueInk);background:transparent;border:0;padding:0 2px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 
 /* Search bar, magnifier inside */
-.search{display:flex;align-items:center;gap:4px;background:var(--field);border-radius:24px;padding:0 4px 0 14px;margin:6px 0 4px;min-height:48px;border:1px solid transparent}
-.search:focus-within{background:var(--panel);border-color:var(--line);box-shadow:var(--sh1)}
-.search .sico{color:var(--mute)}
+.search{display:flex;align-items:center;gap:4px;background:var(--panel);border-radius:24px;padding:0 4px 0 14px;margin:6px 0 4px;min-height:48px;border:1px solid #9aa0a6;box-shadow:0 1px 3px rgba(60,64,67,.28)}
+.search:hover{box-shadow:0 1px 6px rgba(60,64,67,.35)}
+.search:focus-within{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue),0 1px 6px rgba(60,64,67,.3)}
+.search .sico{color:var(--ink)}
+.search input::placeholder{color:#5f6368;opacity:1}
 .search input{flex:1;font:inherit;font-size:16px;padding:10px 6px;border:0;background:transparent;color:var(--ink);outline:none}
 .search button{width:40px;height:40px;border:0;border-radius:50%;background:transparent;color:var(--blueInk);cursor:pointer;display:grid;place-items:center}
 .search button:hover{background:var(--hover)}

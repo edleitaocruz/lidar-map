@@ -469,6 +469,7 @@ function range(z) {
 /** Shade columns [from,to) of grid z (w×h, res metres per pixel on the ground) into RGBA d. */
 function shadeGrid(d, w, h, from, to, z, mode, res, other, field, lohi) {
   const ex = S.ex, L = lightVec(S.az, S.alt), LT = LIGHTS[S.light] || null, LTn = Math.max(Math.sin(S.alt * D2R), 0.3);
+  const EXP_FLAT = 0.55, EXP_HEAD = Math.max(0.25, 1 / LTn - 1);
   const M1 = lightVec(225, 35), M2 = lightVec(270, 35), M3 = lightVec(315, 35), M4 = lightVec(360, 35);
   const [lo, hi] = lohi || [0, 1], span = (hi - lo) || 1, slopeMax = 70 / ex, rg = S.rg, k = ex / (2 * res);
   // Terrain colour: lit ground takes it; shadows go to a dark shade of it. Time-of-day light is tinted by it.
@@ -487,7 +488,10 @@ function shadeGrid(d, w, h, from, to, z, mode, res, other, field, lohi) {
       const nn = 1 / Math.sqrt(gx * gx + gy * gy + 1);
       if (mode === 'hs' && LT) {
         // Time-of-day light: brightness relative to flat ground in that sun, tinted from shadow to sunlit colour.
-        const d = clamp((gx * L[0] + gy * L[1] + L[2]) * nn, 0, 1), t = LT.amb + (1 - LT.amb) * Math.min(1, d / LTn * 0.78);
+        // Real sun: an exposure that keeps flat ground in the middle tones however high the sun is, and leaves
+        // room above it for the slopes facing the sun (a high summer sun otherwise lights everything near white).
+        const d = clamp((gx * L[0] + gy * L[1] + L[2]) * nn, 0, 1), x = d / LTn;
+        const t = LT.amb + (1 - LT.amb) * (!S.real ? Math.min(1, x * 0.78) : x <= 1 ? x * EXP_FLAT : EXP_FLAT + (1 - EXP_FLAT) * Math.min(1, (x - 1) / EXP_HEAD));
         const [a, b, u] = t < 0.5 ? [LT.shade, LT.mid, t * 2] : [LT.mid, LT.lit, t * 2 - 1];
         R = Math.min(255, lerp(a[0], b[0], u) * TK[0]); G = Math.min(255, lerp(a[1], b[1], u) * TK[1]); B = Math.min(255, lerp(a[2], b[2], u) * TK[2]);
       }
@@ -2182,7 +2186,8 @@ $('#opPos').onclick = () => { S.opn = 'pos'; after(); }; $('#opNeg').onclick = (
 function clearPin() { AR.shape = null; AR.editing = false; AR.mode = 'rings'; AR.ids = []; AR.pin = null; AR.data = null; AR.id = null; AR.name = ''; AR.seq++; invalidateBoxes(); }
 function newArea() {
   if (!AR.making || AR.id) clearPin();
-  AR.making = true; AR.title = 'New area'; AR.pinning = false; AR.drawing = null; AR.trees = saved('lidar-trees') === '1'; menuOpen = null;
+  // Drawing the shape starts at once; "Drop a pin" in the same step still switches to rings.
+  AR.making = true; AR.title = 'New area'; AR.pinning = false; AR.drawing = { pts: [], hover: null }; AR.editing = false; AR.trees = saved('lidar-trees') === '1'; menuOpen = null;
   showTab('area'); setTray(true); if (S.d3) { S.d3 = false; } ui(); draw();
 }
 function closeNew() {
