@@ -13,18 +13,19 @@
 }
 /* Dark: Google's dark palette. Chosen in Settings (Device follows the computer's own setting). */
 :root[data-theme=dark]{
-  --blue:#8ab4f8;--blueInk:#8ab4f8;--blueTint:rgba(138,180,248,.16);--blueHover:#aecbfa;--onBlue:#202124;
-  --green:#81c995;--greenTint:rgba(129,201,149,.16);
-  --amber:#fdd663;--amberTint:rgba(253,214,99,.12);
-  --red:#f28b82;--redTint:rgba(242,139,130,.16);
-  --ink:#e8eaed;--mute:#9aa0a6;--line:#3c4043;--hover:#2d2f31;--panel:#202124;--field:#303134;
-  --off:#5f6368;--mute2:#80868b;--hover2:#35363a;--knob:#e8eaed;--chip:#303134;
+  /* Stone and sand: warm charcoal greys, a pale sand accent; red and green keep their meanings. */
+  --blue:#dcc196;--blueInk:#dcc196;--blueTint:rgba(220,193,150,.15);--blueHover:#e8d3b0;--onBlue:#1f1d1a;
+  --green:#9ccc8f;--greenTint:rgba(156,204,143,.15);
+  --amber:#f2c46b;--amberTint:rgba(242,196,107,.13);
+  --red:#ef8f7f;--redTint:rgba(239,143,127,.16);
+  --ink:#ece6dc;--mute:#a89f92;--line:#433e37;--hover:#35312c;--panel:#1f1d1a;--field:#2b2824;
+  --off:#5c554c;--mute2:#857c70;--hover2:#35312c;--knob:#ece6dc;--chip:#2b2824;
   --sh1:0 1px 2px rgba(0,0,0,.6),0 1px 3px 1px rgba(0,0,0,.3);--sh2:0 1px 3px rgba(0,0,0,.6),0 4px 8px 3px rgba(0,0,0,.35);
   color-scheme:dark;
 }
-:root[data-theme=dark] #sunCtl .sunbg{fill:#fdd663;stroke:#202124}
+:root[data-theme=dark] #sunCtl .sunbg{fill:#f2c46b;stroke:var(--panel)}
 :root[data-theme=dark] #sunCtl .sun{color:#5f3b00}
-:root[data-theme=dark] #sunCtl .foot{stroke:#202124}
+:root[data-theme=dark] #sunCtl .foot{stroke:var(--panel)}
 :root[data-theme=dark] .geocard{border-left-color:#ce93d8}
 :root[data-theme=dark] .geocard .gk{color:#ce93d8}
 *{box-sizing:border-box;min-width:0}
