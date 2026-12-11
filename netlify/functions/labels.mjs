@@ -57,7 +57,9 @@ export default async req => {
     return json({ items });
   } catch (e) {
     // All busy: an older copy is better than nothing.
-    if (hit) return json({ items: hit.items, cached: true, stale: true });
+    // That includes the copy kept before geological features were added.
+    const old = hit || await store.getJSON(`z${Z}_${x}_${y}`);
+    if (old) return json({ items: old.items, cached: true, stale: true });
     return json({ error: `Place-name servers busy (${e.message})` }, 503);
   }
 };

@@ -695,7 +695,7 @@ function lblFetchNext() {
       t.items = j.items.map(it => ({ name: it.name, kind: it.kind, mx: lonToX(it.lon), my: latToY(it.lat), ele: it.ele }));
       t.st = 'ok'; lblErr = ''; lblUi(); draw();
     })
-    .catch(e => { t.st = 'error'; t.retry = Date.now() + 20000; lblErr = e.message; lblUi(); setTimeout(draw, 20500); })
+    .catch(e => { t.st = 'error'; t.retry = Date.now() + 20000; lblErr = e.message || 'busy'; console.info('Place names:', e.message); lblUi(); setTimeout(draw, 20500); })
     .finally(() => { lblBusy--; setTimeout(lblFetchNext, 20); });
 }
 /** Draws place names for a box into ctx (cw×ch px at ws metres per px); scale enlarges text for 3D textures. */
@@ -1977,7 +1977,7 @@ async function clean(kind, btn) {
 }
 $('#clean50').onclick = e => clean('unused50', e.currentTarget);
 $('#clean2m').onclick = e => clean('all2m', e.currentTarget);
-function lblUi() { $('#lblStat').hidden = !lblErr; $('#lblStat').textContent = lblErr ? `Place names could not load just now (${lblErr}). Trying again in a moment.` : ''; }
+function lblUi() { $('#lblStat').hidden = !lblErr; $('#lblStat').textContent = lblErr ? 'Some place names are missing for now: the free OpenStreetMap servers they come from are busy. The app tries again by itself in a moment.' : ''; }
 
 /* Collapsible panel (button on the map's left edge, or [ ) */
 function setTray(open) {
