@@ -1520,7 +1520,7 @@ function drawAreas(ctx) {
 }
 
 const mbText = mb => (mb >= 1000 ? (mb / 1000).toFixed(1) + ' GB' : Math.max(1, Math.round(mb)) + ' MB');
-let menuOpen = null, dropAsk = null, filesOpen = null, filesInfo = null;   // filesInfo: {id, sheets, folder, local, saving, saved, err}
+let menuOpen = null, dropAsk = null, filesOpen = null, filesInfo = null, joinOpen = null, joinAsk = null;   // filesInfo: {id, sheets, folder, local, saving, saved, err}
 /** The area's DGT sheets by name, and saving them as GeoTIFFs in a folder on this computer. */
 function filesBlock(a) {
   const f = filesInfo && filesInfo.id === a.id ? filesInfo : null;
@@ -1599,13 +1599,38 @@ function areaUi() {
     const menu = !open ? '' : `<div class="menu">
       <button data-ren="${esc(a.id)}">${ico('pencil', 18)}Rename</button>
       <button data-edit="${esc(a.id)}">${ico('grid-2x2', 18)}Change squares</button>
+      ${a.treesPart ? `<button data-trees="${esc(a.id)}">${ico('trees', 18)}Add trees to the rest</button>` : ''}
       ${a.trees ? `<button data-drop="${esc(a.id)}"${dropAsk === a.id ? ' class="danger"' : ''}>${ico('trees', 18)}${dropAsk === a.id ? `Tap again: remove trees${a.ownTrees ? ` (frees ≈ ${mbText(mb)})` : ''}` : 'Remove trees'}</button>` : `<button data-trees="${esc(a.id)}">${ico('trees', 18)}Add trees</button>`}
+      ${areas.some(b => b.id !== a.id && b.src === a.src) ? `<button data-join="${esc(a.id)}" aria-expanded="${joinOpen === a.id}">${ico('layers', 18)}Join with another area…</button>` : ''}
+      ${joinOpen === a.id ? joinBlock(a) : ''}
       <button data-files="${esc(a.id)}" aria-expanded="${filesOpen === a.id}">${ico('file-down', 18)}Files (GeoTIFF)</button>
       ${filesOpen === a.id ? filesBlock(a) : ''}
       <button data-del="${esc(a.id)}" class="danger">${ico('trash-2', 18)}Delete…</button></div>`;
     return `<li${open ? ' class="open"' : ''}><button class="go" data-go="${esc(a.id)}"><b>${esc(a.name)}</b><small>${home ? 'opens here · ' : ''}${squares} square${squares === 1 ? '' : 's'} · ${a.trees ? 'with trees' : 'bare earth'} · ${st}</small></button><button class="sm star" data-home="${esc(a.id)}" aria-pressed="${home}" aria-label="${home ? 'Stop opening the app on' : 'Open the app on'} ${esc(a.name)}" title="${home ? 'The app opens here. Click to undo.' : 'Open the app here'}">${ico('star', 20, home ? 'fill' : '')}</button><button class="sm more" data-menu="${esc(a.id)}" aria-expanded="${open}" aria-label="More for ${esc(a.name)}">${ico('ellipsis-vertical', 20)}</button>${menu}</li>`;
   }).join('');
   $('#budgetHint').textContent = `This device: about ${BUDGET.squares} squares comfortably${BUDGET.reported ? '' : BUDGET.phone ? ' (a cautious guess: this browser does not report its memory)' : ' (estimated: this browser does not report its memory)'}.`;
+}
+
+/** The areas another can be joined with: overlapping ones first, then neighbours, then the nearest. */
+function joinCandidates(a) {
+  const keys = new Set(a.cells.filter(c => c.n).map(c => JSON.stringify(c.ring)));
+  const corners = new Set(a.cells.filter(c => c.n).flatMap(c => c.ring.map(p => p.join())));
+  const ctr = x => { const b = boxOf(x.cells.filter(c => c.n).flatMap(c => ringToMerc(c.ring))); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; };
+  const [ax, ay] = ctr(a);
+  return areas.filter(b => b.id !== a.id && b.src === a.src).map(b => {
+    const shared = b.cells.filter(c => c.n && keys.has(JSON.stringify(c.ring))).length;
+    const touch = !shared && b.cells.some(c => c.n && c.ring.some(p => corners.has(p.join())));
+    const [bx, by] = ctr(b), km = Math.hypot(bx - ax, by - ay) / (WORLD / 40075.017) * Math.cos(Math.atan(Math.sinh(Math.PI * (1 - 2 * ay / WORLD))));
+    return { b, shared, touch, km, rank: shared ? 0 : touch ? 1 : 2 };
+  }).sort((x, y) => x.rank - y.rank || x.km - y.km);
+}
+function joinBlock(a) {
+  const list = joinCandidates(a);
+  return `<div class="join"><p class="hint">Join into “${esc(a.name)}” (it keeps its name). The other area leaves the list; nothing is downloaded or deleted.</p>` +
+    list.map(({ b, shared, touch, km }) => {
+      const how = shared ? `overlaps: ${shared} shared square${shared > 1 ? 's' : ''}` : touch ? 'next to it' : `${km < 10 ? km.toFixed(1) : Math.round(km)} km away`;
+      return `<button data-joinwith="${esc(a.id)}" data-other="${esc(b.id)}"${joinAsk === b.id ? ' class="ask"' : ''}>${ico(joinAsk === b.id ? 'check' : 'arrow-right', 18)}<span><b>${joinAsk === b.id ? `Tap again: join “${esc(b.name)}”` : esc(b.name)}</b><small>${how}</small></span></button>`;
+    }).join('') + '</div>';
 }
 
 /** The saved area under the middle of the view (or the one open), for "Add trees" on the Look tab. */
@@ -2217,7 +2242,7 @@ $('#editBtn').onclick = () => {
 $('#areaList').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.cancel) { $('#areaList .confirm')?.remove(); return ui(); }
-  const d = b.dataset, a = areas.find(x => x.id === (d.go || d.a3 || d.del || d.home || d.ren || d.delx || d.delk || d.menu || d.edit || d.trees || d.drop || d.files || d.save || d.reveal || d.copy)); if (!a) return;
+  const d = b.dataset, a = areas.find(x => x.id === (d.go || d.a3 || d.del || d.home || d.ren || d.delx || d.delk || d.menu || d.edit || d.trees || d.drop || d.files || d.save || d.reveal || d.copy || d.join || d.joinwith)); if (!a) return;
   const post = body => fetch('/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json()).catch(() => ({ error: 'The app is not answering. Is it still running in Terminal?' }));
   if (d.files) {
     filesOpen = filesOpen === a.id ? null : a.id; ui();
@@ -2236,7 +2261,23 @@ $('#areaList').onclick = async e => {
     try { await navigator.clipboard.writeText(t); lbl(b, 'Copied'); } catch { lbl(b, 'Could not copy'); }
     return;
   }
-  if (d.menu) { menuOpen = menuOpen === a.id ? null : a.id; dropAsk = null; filesOpen = null; return ui(); }
+  if (d.menu) { menuOpen = menuOpen === a.id ? null : a.id; dropAsk = null; filesOpen = null; joinOpen = null; joinAsk = null; return ui(); }
+  if (d.join) { joinOpen = joinOpen === a.id ? null : a.id; joinAsk = null; filesOpen = null; return ui(); }
+  if (d.joinwith) {
+    const other = areas.find(x => x.id === d.other); if (!other) return;
+    if (joinAsk !== other.id) { joinAsk = other.id; return ui(); }
+    joinAsk = null; b.disabled = true; b.querySelector('b').textContent = 'Joining…';
+    const r = await fetch('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ merge: other.id, into: a.id }) })
+      .then(r => r.json()).catch(() => ({ error: 'The app is not answering. Is it still running in Terminal?' }));
+    if (!r.ok) { alertNote(r.error || 'Could not join the areas.'); return ui(); }
+    menuOpen = null; joinOpen = null;
+    const p = areaProg.get(other.id); if (p) areaProg.delete(other.id);
+    alertNote(`Joined “${other.name}” into “${a.name}”: ${r.squares} squares.${r.partTrees ? ' Only part of it has trees now: Add trees in its menu fills in the rest, or Remove trees keeps bare earth only.' : ''}`);
+    await refreshAreas();
+    const m = areas.find(x => x.id === a.id);
+    if (m && (AR.id === a.id || AR.id === other.id || !AR.id)) { setAreasMenu(false); openArea(m); }
+    return;
+  }
   if (!d.drop) dropAsk = null;
   if (d.ren) { menuOpen = null; ui(); return renameArea(a, [...$('#areaList').children].find(li => li.querySelector(`[data-go="${CSS.escape(a.id)}"]`))); }
   if (d.edit) { menuOpen = null; setAreasMenu(false); if (S.d3) S.d3 = false; openArea(a); AR.making = true; AR.title = `Change “${a.name}”`; showTab('area'); return ui(); }

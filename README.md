@@ -75,6 +75,10 @@ OpenStreetMap (caves, outcrops and fossil sites, named rocks, arches, cliffs, go
 close up as hollow diamonds.
 
 Settings also shows what is stored (bare earth and trees separately) and can delete 50 cm sheets no saved area uses, or all 2 m terrain.
+Two saved areas can be joined: in one area's menu, **Join with another area…** lists the others (overlapping ones first,
+then neighbours, then by distance); tap one twice and its squares join the first area, which keeps its name. Nothing is
+downloaded or deleted. If only one of the two had trees, the menu offers **Add trees to the rest**. **Change squares**
+adds or removes squares from any saved area, the same way as when it was made.
 Removing a saved area offers to delete its downloaded data too (sheets other saved areas use are kept).
 The full-screen button (or F) fills the screen; Esc leaves it.
 

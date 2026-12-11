@@ -6,6 +6,8 @@
 //   POST  {dropTrees: id} keep only the area's bare earth: its "with trees" sheets leave the area, and are
 //                       deleted unless another saved area uses them
 // An area has trees when its sheets include surface (MDS) ones; bare earth only otherwise.
+//   POST  {merge: id, into: id} join two areas of the same source: the squares of both under the name of "into";
+//                       the merged one leaves the list. No data is downloaded or deleted.
 //   DELETE ?id=…        remove one from the list (downloaded data is kept)
 //   DELETE ?id=…&data=1 also delete its downloaded 50 cm sheets that no other saved area uses
 import { byId } from '../../adapters/index.mjs';
@@ -40,7 +42,8 @@ export default async req => {
       let i = 0;
       const mine = (u, k) => st[k] && uses.get(`${u.coll}/${u.num}`) === 1;
       const own = units.filter(mine).length, ownTrees = units.filter((u, k) => mine(u, k) && isTree(u)).length;
-      out.push({ ...a, cells: a.cells.map(c => ({ ring: c.ring, n: c.units.length, s: c.units.reduce(acc => acc + (st[i++] ? 1 : 0), 0) })), stored: st.filter(Boolean).length, total: units.length, own, trees: units.some(isTree), ownTrees });
+      out.push({ ...a, cells: a.cells.map(c => ({ ring: c.ring, n: c.units.length, s: c.units.reduce(acc => acc + (st[i++] ? 1 : 0), 0) })), stored: st.filter(Boolean).length, total: units.length, own, trees: units.some(isTree), ownTrees,
+        treesPart: units.some(isTree) && a.cells.some(c => c.units.length && !c.units.some(isTree)) });   // after joining a bare area to one with trees
     }
     const landing = (await store.getJSON('landing')) || null;
     return json({ areas: out.sort((x, y) => y.t - x.t), landing: list.some(a => a.id === landing) ? landing : null });
@@ -63,6 +66,30 @@ export default async req => {
       const src = byId(a.src);
       const freed = src && src.deleteUnits && units.length ? await src.deleteUnits(units) : 0;
       return json({ ok: true, deleted: units.length, freed });
+    }
+    if (body && body.merge && body.into && !body.id) {
+      const a = list.find(x => x.id === body.into), b = list.find(x => x.id === body.merge);
+      if (!a || !b || a.id === b.id) return json({ error: 'no such area' }, 404);
+      if (a.src !== b.src) return json({ error: 'These two areas come from different sources and cannot be joined.' }, 400);
+      const src = byId(a.src);
+      // Each area's square ids: saved, or (for a ring or drawn area) worked out again from how it was made.
+      const idsOf = async x => x.ids && x.ids.length ? x.ids
+        : ((await src.area(x.shape && x.shape.length >= 3 ? { poly: x.shape } : { lon: x.lon, lat: x.lat, rings: x.rings })).ids || []);
+      let ids;
+      try { ids = [...new Set([...(await idsOf(a)), ...(await idsOf(b))])]; } catch (e) { return json({ error: `Could not work out the squares: ${e.message}` }, 502); }
+      const max = src.maxCells || 400;
+      if (ids.length > max) return json({ error: `Together they make ${ids.length} squares; the most is ${max}.` }, 400);
+      // Squares are the same 1 km sheets, so they match by their corners; their sheets are pooled.
+      const cells = new Map();
+      for (const c of [...a.cells, ...b.cells]) {
+        const k = JSON.stringify(c.ring), have = cells.get(k) || { ring: c.ring, units: [] };
+        for (const u of c.units) if (!have.units.some(v => v.coll === u.coll && v.num === u.num)) have.units.push(u);
+        cells.set(k, have);
+      }
+      const merged = { ...a, ids, shape: null, rings: 0, cells: [...cells.values()], t: Date.now() };
+      await store.setJSON(KEY, [merged, ...list.filter(x => x.id !== a.id && x.id !== b.id)]);
+      if ((await store.getJSON('landing')) === b.id) await store.setJSON('landing', a.id);
+      return json({ ok: true, squares: ids.length, trees: merged.cells.some(c => c.units.some(isTree)), partTrees: a.cells.some(c => c.units.some(isTree)) !== b.cells.some(c => c.units.some(isTree)) });
     }
     if (body && 'landing' in body && !body.id) {
       const id = body.landing && list.some(a => a.id === body.landing) ? body.landing : null;

@@ -301,3 +301,11 @@ button.icon:hover{background:var(--hover)}
 .geocard a{display:inline-flex;align-items:center;gap:4px;margin-top:8px;font-weight:500}
 .geocard a svg{width:16px;height:16px}
 .geocard #geoClose{position:absolute;top:6px;right:6px}
+/* Join with another area: the candidates, under the menu item */
+.areas .menu .join{display:flex;flex-direction:column;margin:0 0 4px 30px;border-left:2px solid var(--line);padding-left:6px}
+.areas .menu .join .hint{margin:2px 8px 6px;font-size:12px}
+.areas .menu .join button{align-items:flex-start;text-align:left}
+.areas .menu .join button span{display:flex;flex-direction:column}
+.areas .menu .join button small{color:var(--mute);font-size:12px}
+.areas .menu .join button.ask,.areas .menu .join button.ask svg{color:var(--blue)}
+.areas .menu .join button.ask{background:var(--blueTint,#e8f0fe)}
