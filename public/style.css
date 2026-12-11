@@ -338,3 +338,26 @@ button.icon:hover{background:var(--hover)}
 .areas li.grp:hover{background:none}
 .areas li.grp:first-child{padding-top:4px}
 .howbox .two-btn button.wide{padding:0 12px;white-space:nowrap}
+/* A section that folds (Scouting): the heading is the button */
+button.fold{display:flex;align-items:center;justify-content:space-between;width:100%;background:none;border:0;padding:0;margin:0;color:var(--ink);cursor:pointer;text-align:left;font:inherit}
+button.fold h2{margin:0}
+button.fold svg{color:var(--mute);transition:transform .15s}
+button.fold[aria-expanded=true] svg{transform:rotate(180deg)}
+button.fold:hover h2{color:var(--blueInk)}
+#quickBody{margin-top:8px}
+/* Sun section */
+.sec.off{display:none}
+#sunCtl .disc{cursor:grab}
+#sunCtl .dlab{font:500 11px Roboto,sans-serif;fill:var(--mute);text-anchor:middle;pointer-events:none}
+#sunCtl .axis{stroke:var(--mute2);stroke-width:1;opacity:.5}
+#sunCtl .arcgrab{fill:none;stroke:transparent;stroke-width:16;cursor:ew-resize}
+#sunCtl .arcgrab:hover+.shadow,#sunCtl .arc:hover{opacity:1}
+#sunCtl .sun:hover .sunbg{stroke:var(--blue)}
+.rng.ticked .ticks{grid-column:1/-1;position:relative;height:20px;margin-top:4px}
+.rng.ticked .ticks button{position:absolute;top:0;transform:translateX(-50%);min-width:18px;height:20px;padding:0 3px;border:0;border-radius:10px;background:none;color:var(--mute);font:500 11.5px Roboto,sans-serif;cursor:pointer;line-height:20px}
+.rng.ticked .ticks button:hover{background:var(--hover);color:var(--ink)}
+.rng.ticked .ticks button.on{background:var(--blueTint);color:var(--blueInk)}
+.rng.ticked input{margin-top:-2px}
+.rng.ticked.idle output,.rng.ticked.idle input{opacity:.55}
+#lightSec .two-btn{display:flex;gap:8px}
+#lightSec .two-btn button{flex:1;white-space:nowrap}

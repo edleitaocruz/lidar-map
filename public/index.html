@@ -94,12 +94,14 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
   </div>
 
   <div class="sec" id="quickSec">
-    <h2>Scouting <small>2 m, bare earth</small></h2>
+    <button class="fold" id="quickFold" aria-expanded="false" aria-controls="quickBody"><h2>Scouting <small>2 m, bare earth</small></h2><i data-i="chevron-down" data-s="20"></i></button>
+    <div id="quickBody" hidden>
     <p class="hint">Coarser LiDAR for everything on screen, to scout before choosing an area.</p>
     <label class="tog"><input type="checkbox" id="q2on"> Show 2 m terrain<small>off: only your areas and the coarse global terrain show.</small></label>
     <button id="load2m" class="wide alt"><i data-i="download" data-s="18"></i> <span>Load 2 m terrain for this screen</span></button>
     <div class="dl" id="dl" hidden><span id="dlText"></span><i class="bar"><b id="dlBar"></b></i></div>
     <p class="hint" id="q2Hint"></p>
+    </div>
   </div>
 
   <div class="sec">
@@ -133,26 +135,6 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
     </div>
     <button id="moreStyles" class="text" aria-expanded="false" aria-controls="modesMore"><span>More styles</span> <i data-i="chevron-down" data-s="18"></i></button>
     <p class="hint" id="modeHint"></p>
-
-    <div class="sunbox" data-for="hs elev lrm">
-      <svg id="sunCtl" viewBox="0 0 300 190" role="slider" tabindex="0" aria-label="Light: drag the blue dot around the ring to turn it, the sun up and down the arc to raise or lower it. Arrow keys work too." aria-valuetext=""></svg>
-      <div class="seg five" role="group" aria-label="Time of day" id="lights">
-        <button data-l="dawn" aria-pressed="false">Dawn</button>
-        <button data-l="morning" aria-pressed="false">Morning</button>
-        <button data-l="midday" aria-pressed="false">Midday</button>
-        <button data-l="afternoon" aria-pressed="false">After&shy;noon</button>
-        <button data-l="dusk" aria-pressed="false">Dusk</button>
-      </div>
-      <label class="tog"><input type="checkbox" id="realSun"> Real sun<small>where the sun really is over this place, on a date and at a time</small></label>
-      <div id="realBox" hidden>
-        <div class="rng"><span>Date</span><output id="doyO"></output><input id="doy" type="range" min="1" max="365" value="172"></div>
-        <div class="rng"><span>Time <small>(Portugal clock)</small></span><output id="tmO"></output><input id="tm" type="range" min="300" max="1320" step="5" value="900"></div>
-      </div>
-      <p class="hint" id="lightHint"></p>
-      <button id="nearReal" class="wide alt" hidden><i data-i="sun" data-s="18"></i> <span>Nearest real sun</span></button>
-      <button id="lightReset" class="wide alt"><i data-i="rotate-ccw" data-s="18"></i> <span>Default light: north-west, 30° high</span></button>
-      <div hidden><input id="az" type="range" min="0" max="359" value="315"><output id="azO"></output><input id="alt" type="range" min="5" max="75" value="30"><output id="altO"></output></div>
-    </div>
     <div class="seg two small" role="group" aria-label="Openness" data-for="open">
       <button id="opPos" aria-pressed="true">Positive<small>banks, walls, mounds</small></button>
       <button id="opNeg" aria-pressed="false">Negative<small>ditches, pits, hollows</small></button>
@@ -174,6 +156,22 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
     <p class="hint" id="surfHint"></p>
     <button id="addTrees" class="wide alt" hidden><i data-i="trees" data-s="18"></i> <span>Add trees to this area</span></button>
   </div>
+
+  <div class="sec" id="lightSec" data-for="hs elev lrm">
+    <h2>Sun</h2>
+    <div class="sunbox">
+      <svg id="sunCtl" viewBox="0 0 300 196" role="slider" tabindex="0" aria-label="Light: drag the arc round the disc to turn the light, the sun along the arc to raise or lower it. Arrow keys work too." aria-valuetext=""></svg>
+      <div class="rng ticked"><span>Date</span><output id="doyO"></output><div class="ticks" id="doyTicks" role="group" aria-label="Months"></div><input id="doy" type="range" min="1" max="365" value="172" aria-label="Date"></div>
+      <div class="rng ticked"><span>Time <small>(Portugal clock)</small></span><output id="tmO"></output><div class="ticks" id="tmTicks" role="group" aria-label="Hours"></div><input id="tm" type="range" min="300" max="1320" step="5" value="900" aria-label="Time"></div>
+      <p class="hint" id="lightHint"></p>
+      <div class="two-btn">
+        <button id="realBack" class="wide alt"><i data-i="sun" data-s="18"></i> <span>Real sun</span></button>
+        <button id="lightReset" class="wide alt"><i data-i="rotate-ccw" data-s="18"></i> <span>North-west light</span></button>
+      </div>
+      <div hidden><input id="az" type="range" min="0" max="359" value="315"><output id="azO"></output><input id="alt" type="range" min="5" max="75" value="30"><output id="altO"></output></div>
+    </div>
+  </div>
+
   </section>
 </aside>
 
@@ -189,6 +187,7 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
     <button id="gear" aria-label="Settings" aria-expanded="false" aria-controls="settings" title="Settings"><i data-i="settings" data-s="20"></i></button>
     <div class="zoom"><button id="zin" aria-label="Zoom in" title="Zoom in"><i data-i="plus" data-s="20"></i></button><button id="zout" aria-label="Zoom out" title="Zoom out"><i data-i="minus" data-s="20"></i></button></div>
     <button id="topView" class="txt" aria-label="Top view (2D)" aria-pressed="false" hidden>2D</button>
+    <button id="locate" aria-label="Show where I am" title="Show where I am"><i data-i="locate" data-s="20"></i></button>
     <button id="measure" aria-label="Measure a distance" aria-pressed="false" title="Measure a distance (M)"><i data-i="ruler" data-s="20"></i></button>
     <button id="fs" aria-label="Full screen" aria-pressed="false" title="Full screen (F)"><i data-i="maximize" data-s="20"></i></button>
   </div>

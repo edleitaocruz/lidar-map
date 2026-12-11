@@ -21,7 +21,7 @@ const CFG = {
     sat: { url: qs.get('saturl') || 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', max: 19, attr: 'Imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community' },
   },
   labels: { url: qs.get('overpass') || 'https://overpass-api.de/api/interpreter', attr: 'Place names © OpenStreetMap contributors' },
-  home: { lat: 40.0996, lon: -8.4917, z: 17, title: 'Conímbriga' },
+  home: { lat: 39.6, lon: -8.05, z: 7, title: 'Portugal' },   // continental Portugal, when no area is starred
   geocoder: qs.get('geocoder') || 'https://nominatim.openstreetmap.org',
   photon: qs.get('photon') || 'https://photon.komoot.io',
 };
@@ -107,9 +107,9 @@ function realApply(done = true) {
   const d = realDay(); S.tm = clamp(S.tm, d.rise, d.set);
   const p = solar(d.lat, d.lon, S.doy, S.tm, d.tz), f = (S.tm - d.rise) / Math.max(1, d.set - d.rise);
   S.az = Math.round(p.az); S.alt = Math.round(clamp(p.alt, 5, 75));
-  S.light = f < 0.12 ? 'dawn' : f < 0.38 ? 'morning' : f < 0.62 ? 'midday' : f < 0.88 ? 'afternoon' : 'dusk';   // colours follow the hour
+  void f; LIGHTS.sun = sunColours(p.az, p.alt); S.light = 'sun';   // the colours of the hour, from the sun's height and side
   $('#az').value = S.az; $('#alt').value = S.alt;
-  if (done) after(); else { ui(); if (!S.d3) draw(); }
+  if (done) after(); else { ui(); preview(); }
 }
 const fmtDoy = d => new Date(Date.UTC(2026, 0, d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const fmtTm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;   // the measuring tool: up to two Mercator points and the result
@@ -455,6 +455,13 @@ const LIGHTS = {
   afternoon: { az: 235, alt: 32, lit: [255, 222, 158], mid: [184, 150, 110], shade: [58, 46, 60], amb: 0.12 },
   dusk: { az: 265, alt: 7, lit: [255, 148, 86], mid: [180, 94, 92], shade: [40, 26, 66], amb: 0.22 },
 };
+/** Light colours for a real sun: warm and soft near the horizon, neutral high up; mornings a little cooler than afternoons. */
+function sunColours(az, alt) {
+  const mix = (a, b, t) => ({ lit: a.lit.map((v, i) => lerp(v, b.lit[i], t)), mid: a.mid.map((v, i) => lerp(v, b.mid[i], t)), shade: a.shade.map((v, i) => lerp(v, b.shade[i], t)), amb: lerp(a.amb, b.amb, t) });
+  const byHeight = (low, mid) => (alt <= 7 ? low : alt <= 30 ? mix(low, mid, (alt - 7) / 23) : mix(mid, LIGHTS.midday, Math.min(1, (alt - 30) / 32)));
+  const side = clamp((az - 160) / 40, 0, 1);   // east of south: morning; west: afternoon; blended across noon
+  return mix(byHeight(LIGHTS.dawn, LIGHTS.morning), byHeight(LIGHTS.dusk, LIGHTS.afternoon), side);
+}
 const lightVec = (az, alt) => { const A = az * D2R, E = alt * D2R; return [Math.sin(A) * Math.cos(E), Math.cos(A) * Math.cos(E), Math.sin(E)]; };
 const lerp = (a, b, t) => a + (b - a) * t;
 const RAMP = [[0, [44, 82, 70]], [0.3, [120, 140, 88]], [0.55, [205, 190, 130]], [0.8, [184, 128, 80]], [1, [240, 232, 220]]];
@@ -468,7 +475,7 @@ function range(z) {
 
 /** Shade columns [from,to) of grid z (w×h, res metres per pixel on the ground) into RGBA d. */
 function shadeGrid(d, w, h, from, to, z, mode, res, other, field, lohi) {
-  const ex = S.ex, L = lightVec(S.az, S.alt), LT = LIGHTS[S.light] || null, LTn = Math.max(Math.sin(S.alt * D2R), 0.3);
+  const ex = S.ex, L = lightVec(S.az, S.alt), LT = S.real ? (LIGHTS.sun ||= sunColours(S.az, S.alt)) : null, LTn = Math.max(Math.sin(S.alt * D2R), 0.3);
   const EXP_FLAT = 0.55, EXP_HEAD = Math.max(0.25, 1 / LTn - 1);
   const M1 = lightVec(225, 35), M2 = lightVec(270, 35), M3 = lightVec(315, 35), M4 = lightVec(360, 35);
   const [lo, hi] = lohi || [0, 1], span = (hi - lo) || 1, slopeMax = 70 / ex, rg = S.rg, k = ex / (2 * res);
@@ -1017,9 +1024,9 @@ const G3 = (() => {
     nIdx = idx.length; reg.size = Math.max(sx, sy); reg.mid = ((lo + hi) / 2 - zmin) * ex;
     meshInfo = { z, nx, ny, sx, sy, zmin, ex };
   }
-  function buildTex() {
+  function buildTex(quick) {
     const { wx0, wy0, ww, wh } = reg;
-    const maxT = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE), Math.round(Math.max(W, H) * DPR * 1.5));
+    const maxT = Math.min(quick ? 640 : 4096, gl.getParameter(gl.MAX_TEXTURE_SIZE), Math.round(Math.max(W, H) * DPR * 1.5));
     const ws = Math.max(ww, wh) / maxT, tw = Math.max(1, Math.round(ww / ws)), th = Math.max(1, Math.round(wh / ws));
     const cv = document.createElement('canvas'); cv.width = tw; cv.height = th; const cx = cv.getContext('2d');
     // Three cases, so the shading never shows the tiles' pixel grid:
@@ -1066,6 +1073,12 @@ const G3 = (() => {
     try { buildMesh(); buildTex(); builds++; if (!keepCam) home(); else cam.ty = reg.mid; }
     catch (e) { console.error(e); }
     finally { building = false; built = performance.now(); if (!quiet) busy(false); }
+    draw();
+  }
+  /** New light only: re-shade the model's picture (quick: at low detail, while a light control is dragged). */
+  function relight(quick) {
+    if (!S.d3 || !gl || building || !reg) return;
+    try { buildTex(quick); } catch (e) { console.error(e); }
     draw();
   }
   async function enter() {
@@ -1128,7 +1141,7 @@ const G3 = (() => {
   };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
   c.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clampD(cam.dist * Math.exp(e.deltaY * 0.0012)); draw(); }, { passive: false });
-  return { enter, rebuild, render, resize, region: () => reg, yaw: () => cam.yaw, faceNorth: () => { cam.yaw = 0; render(); }, setOrtho, ortho: () => cam.ortho,
+  return { enter, rebuild, relight, render, resize, region: () => reg, yaw: () => cam.yaw, faceNorth: () => { cam.yaw = 0; render(); }, setOrtho, ortho: () => cam.ortho,
     lastBuilt: () => built, builds: () => builds, zoom: f => { cam.dist = clampD(cam.dist * f); draw(); }, home: () => { home(); draw(); } };
 })();
 
@@ -1931,18 +1944,18 @@ function ui() {
   document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === p.mode || (b.dataset.m === 'chm' && S.mode === 'chm' && p.mode === 'chm')));
   $('#modeHint').textContent = HINTS[p.mode];
   document.querySelectorAll('[data-for]').forEach(el => el.classList.toggle('off', !el.dataset.for.split(' ').includes(p.mode)));
-  document.querySelectorAll('#lights button').forEach(b => b.setAttribute('aria-pressed', S.light === b.dataset.l));
   const dir = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(S.az / 45) % 8];
-  $('#lightHint').textContent = S.light === 'custom' ? `Light from the ${dir} (${S.az}°), sun ${S.alt}° high. Drag the blue dot to turn it, the sun to raise or lower it, or pick a time of day.${S.d3 ? (sunNorth ? ' The diagram is north-up (N is blue); click N to let it turn with the view.' : ' The diagram turns with the view; click its N to put it north-up.') : ''}`
-    : `${S.light[0].toUpperCase() + S.light.slice(1)}: light from the ${dir}, sun ${S.alt}° high${S.mode === 'hs' ? ', in its colours' : ''}. Click it again to go back to your own light.`;
-  $('#lightReset').disabled = !S.real && S.light === 'custom' && S.az === LOOK.az && S.alt === LOOK.alt;
-  const real = isReal(S.az, S.alt);
-  $('#realSun').checked = S.real; $('#realBox').hidden = !S.real; $('#nearReal').hidden = S.real || real;
-  if (S.real) {
-    const d = realDay(); $('#tm').min = d.rise; $('#tm').max = d.set; $('#doy').value = S.doy; $('#tm').value = S.tm;
-    $('#doyO').textContent = fmtDoy(S.doy); $('#tmO').textContent = fmtTm(S.tm);
-    $('#lightHint').textContent = `Real sun over ${d.lat.toFixed(2)}°, ${d.lon.toFixed(2)}° on ${fmtDoy(S.doy)} at ${fmtTm(S.tm)}: from ${S.az}°, ${S.alt}° high. Sun 5° or more above the horizon from ${fmtTm(d.rise)} to ${fmtTm(d.set)}; the times of day pick hours on this date.`;
-  } else if (!real) $('#lightHint').textContent += ' This light is impossible here: the real sun never stands there (the yellow band shows where it can).';
+  {
+    // Sun: the date and time always show; moving them gives the real sun, dragging the diagram a free light.
+    const d = realDay(); $('#tm').min = d.rise; $('#tm').max = d.set; $('#doy').value = S.doy; $('#tm').value = clamp(S.tm, d.rise, d.set);
+    $('#doyO').textContent = fmtDoy(S.doy); $('#tmO').textContent = S.real ? fmtTm(S.tm) : fmtTm(clamp(S.tm, d.rise, d.set));
+    document.querySelectorAll('#lightSec .ticked').forEach(el => el.classList.toggle('idle', !S.real));
+    ticksUi(d);
+    $('#lightHint').textContent = S.real
+      ? `Real sun on ${fmtDoy(S.doy)} at ${fmtTm(S.tm)}: from the ${dir}, ${S.alt}° high, in the colours of that hour. Up from ${fmtTm(d.rise)} to ${fmtTm(d.set)}.`
+      : `Free light from the ${dir} (${S.az}°), ${S.alt}° high${isReal(S.az, S.alt) ? '' : '. The real sun never stands there (the sun is drawn hollow)'}. Move the date or time for the real sun.`;
+    $('#realBack').hidden = S.real; $('#lightReset').disabled = !S.real && S.az === LOOK.az && S.alt === LOOK.alt;
+  }
   sunUi();
   $('#opPos').setAttribute('aria-pressed', S.opn === 'pos'); $('#opNeg').setAttribute('aria-pressed', S.opn === 'neg'); $('#hrO').textContent = S.hr + ' m'; $('#depO').textContent = S.dep ? S.dep + '%' : 'off';
   $('#azO').textContent = S.az + '°'; $('#altO').textContent = S.alt + '°'; $('#exO').textContent = S.ex + '×'; $('#rO').textContent = S.r + ' m'; $('#rgO').textContent = '±' + S.rg + ' m';
@@ -1989,17 +2002,31 @@ $('#geoOn').checked = S.geo; if (S.geo) geoLoad();
 $('#geoOn').onchange = e => { S.geo = e.target.checked; try { localStorage.setItem('lidar-geo', S.geo ? '1' : '0'); } catch {} if (!S.geo) geoCard(null); geoUi(); S.d3 ? G3.render() : after(); };
 $('#grid').onchange = e => { S.grid = e.target.checked; after(); };
 $('#pinShow').onchange = e => { S.pin = e.target.checked; ui(); S.d3 ? G3.render() : draw(); };
-let ownLight = { az: S.az, alt: S.alt };   // your own light, restored when a time of day is unselected
-document.querySelectorAll('#lights button').forEach(b => b.onclick = () => {
-  if (S.real) {
-    // Real sun: a time of day is a time on the chosen date.
-    const d = realDay(), m = { dawn: d.rise + 10, morning: (d.rise + d.noon) / 2, midday: d.noon, afternoon: (d.noon + d.set) / 2, dusk: d.set - 10 }[b.dataset.l];
-    S.tm = Math.round(m / 5) * 5; $('#tm').value = S.tm; return realApply();
-  }
-  if (S.light === b.dataset.l) { S.light = 'custom'; S.az = ownLight.az; S.alt = ownLight.alt; }
-  else { if (S.light === 'custom') ownLight = { az: S.az, alt: S.alt }; const l = LIGHTS[b.dataset.l]; S.light = b.dataset.l; S.az = l.az; S.alt = l.alt; }
-  $('#az').value = S.az; $('#alt').value = S.alt; after();
-});
+let ownLight = { az: S.az, alt: S.alt };   // the last free light
+/** While a light control is dragged: a quick low-detail picture, at most one at a time; the full one when it is let go. */
+let previewBusy = false;
+function preview() {
+  if (!S.d3) { draw(); return; }
+  if (previewBusy) return; previewBusy = true;
+  requestAnimationFrame(() => { try { G3.relight(true); } finally { previewBusy = false; } });
+}
+/** Light changed for good: 2D redraws; 3D only re-shades its picture (the model's shape is unchanged). */
+const relit = () => { ui(); if (S.d3) G3.relight(false); else draw(); };
+/** Month and hour marks above the date and time sliders: click one to jump there. */
+const MONTHS = 'JFMAMJJASOND', MDAY = [1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
+const tickPos = (v, min, max) => `calc(9px + (100% - 18px) * ${((v - min) / (max - min)).toFixed(4)})`;
+let ticksKey = '';
+function ticksUi(d) {
+  const key = `${d.rise}|${d.set}|${S.doy}|${S.tm}|${S.real}`; if (key === ticksKey) return; ticksKey = key;
+  const curM = MDAY.findLastIndex(x => x <= S.doy);
+  $('#doyTicks').innerHTML = MDAY.map((x, m) => `<button data-doy="${x + 14}" style="left:${tickPos(x + 14, 1, 365)}"${S.real && m === curM ? ' class="on"' : ''} title="${fmtDoy(x + 14)}">${MONTHS[m]}</button>`).join('');
+  const hs = []; for (let h = Math.ceil(d.rise / 60); h * 60 <= d.set; h++) hs.push(h);
+  const step = hs.length > 14 ? 2 : 1;
+  $('#tmTicks').innerHTML = hs.filter(h => h % step === 0).map(h => `<button data-tm="${h * 60}" style="left:${tickPos(h * 60, d.rise, d.set)}"${S.real && Math.floor(S.tm / 60) === h ? ' class="on"' : ''} title="${fmtTm(h * 60)}">${h}</button>`).join('');
+}
+$('#doyTicks').onclick = e => { const b = e.target.closest('[data-doy]'); if (!b) return; S.real = true; S.doy = +b.dataset.doy; realApply(false); relit(); };
+$('#tmTicks').onclick = e => { const b = e.target.closest('[data-tm]'); if (!b) return; S.real = true; S.tm = +b.dataset.tm; realApply(false); relit(); };
+$('#realBack').onclick = () => { S.real = true; realApply(false); relit(); };
 /* Settings (gear) */
 function setSettings(open) { $('#settings').hidden = !open; $('#gear').setAttribute('aria-expanded', open); if (open) { storageUi(); lblUi(); geoUi(); } }
 const fmtBytes = b => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : Math.max(0, Math.round(b / 1e3)) + ' kB');
@@ -2133,42 +2160,39 @@ function sunPt(az, el, rad = SUN.R) {
   const a = (az * D2R) + (S.d3 && !sunNorth ? G3.yaw() : 0), e = el * D2R;
   return [SUN.cx + rad * Math.cos(e) * Math.sin(a), SUN.cy - rad * Math.cos(e) * Math.cos(a) * SUN.K - SUN.H * Math.sin(e) * rad / SUN.R];
 }
-/** The band of the sky the sun really crosses here (between its winter and summer paths), on the diagram. */
-function skyBand() {
-  const k = sky(), P = (az, el) => sunPt(az, el).map(v => v.toFixed(1)).join(' ');
-  const line = pts => pts.map((p, i) => (i ? 'L' : 'M') + P(p.az, p.alt)).join('');
-  const hz = (a, b) => { let o = ''; const n = 16; for (let i = 1; i <= n; i++) o += 'L' + P(a + (b - a) * i / n, 0); return o; };
-  const s = k.summer, w = k.winter; if (!s.length || !w.length) return '';
-  const band = line(s) + hz(s[s.length - 1].az, w[w.length - 1].az) + w.slice().reverse().map(p => 'L' + P(p.az, p.alt)).join('') + hz(w[0].az, s[0].az) + 'Z';
-  return `<path d="${band}" class="band"/><path d="${line(s)}" class="spath"/><path d="${line(w)}" class="spath"/>`;
-}
 function sunUi() {
-  const svg = $('#sunCtl'); if (!svg || svg.closest('[hidden]') || svg.parentElement.classList.contains('off')) return;
-  const yaw = S.d3 && !sunNorth ? G3.yaw() : 0;
-  const sk = sky().key;
-  if (sunYaw === `${yaw}|${S.az}|${S.alt}|${S.light}|${sunNorth}|${sk}` && svg.firstChild) return; sunYaw = `${yaw}|${S.az}|${S.alt}|${S.light}|${sunNorth}|${sk}`;
+  const svg = $('#sunCtl'); if (!svg || svg.closest('[hidden]') || svg.closest('.off')) return;
+  const yaw = S.d3 && !sunNorth ? G3.yaw() : 0, real = isReal(S.az, S.alt), col = LIGHTS[S.light] && S.real ? LIGHTS[S.light].lit : null;
+  const key = `${yaw}|${S.az}|${S.alt}|${S.real}|${sunNorth}|${real}|${col}|${document.documentElement.dataset.theme}`;
+  if (sunYaw === key && svg.firstChild) return; sunYaw = key;
   let arc = '';
   for (let e = 0; e <= 180; e += 5) { const [x, y] = e <= 90 ? sunPt(S.az, e) : sunPt(S.az + 180, 180 - e); arc += (e ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }
-  const [sx, sy] = sunPt(S.az, S.alt), [fx, fy] = sunPt(S.az, 0), [nx, ny] = sunPt(0, 0, SUN.R + 12), [n0x, n0y] = sunPt(0, 0, SUN.R * 0.55);
+  const [sx, sy] = sunPt(S.az, S.alt), [fx, fy] = sunPt(S.az, 0), [bx, by] = sunPt(S.az + 180, 0);
   const shl = Math.min(SUN.R * 0.9, SUN.R * 0.35 / Math.tan(Math.max(5, S.alt) * D2R) * 0.6), [ox, oy] = sunPt(S.az + 180, 0, shl);
-  svg.innerHTML = `<ellipse cx="${SUN.cx}" cy="${SUN.cy}" rx="${SUN.R}" ry="${SUN.R * SUN.K}" class="disc"/>
-    <ellipse cx="${SUN.cx}" cy="${SUN.cy}" rx="${SUN.R}" ry="${SUN.R * SUN.K}" class="rim" data-h="az"/>
+  // The four directions round the base; N is also the north-up switch.
+  // Labels sit a fixed distance outside the rim on screen (the disc is seen at a slant, so not along the ground).
+  const out = (a, d) => { const [x, y] = sunPt(a, 0), dx = x - SUN.cx, dy = y - SUN.cy, l = Math.hypot(dx, dy) || 1; return [x + dx / l * d, y + dy / l * d]; };
+  const dirs = [['E', 90], ['S', 180], ['W', 270]].map(([t, a]) => { const [x, y] = out(a, 13); return `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" class="dlab">${t}</text>`; }).join('');
+  const [nx, ny] = out(0, 15), [n0x, n0y] = sunPt(0, 0, SUN.R);
+  svg.innerHTML = `<ellipse cx="${SUN.cx}" cy="${SUN.cy}" rx="${SUN.R}" ry="${SUN.R * SUN.K}" class="disc" data-h="az"/>
     <line x1="${SUN.cx}" y1="${SUN.cy}" x2="${n0x}" y2="${n0y}" class="nline"/>
+    ${dirs}
     <g class="nbtn${sunNorth ? ' on' : ''}" data-h="north" role="button" aria-label="${sunNorth ? 'The diagram is north-up. Click to let it turn with the 3D view' : 'Click to set the diagram north-up (real orientation)'}"><title>${sunNorth ? 'North-up. Click to turn with the 3D view again' : 'Click: north-up (real orientation)'}</title><circle cx="${nx}" cy="${ny}" r="11"/><text x="${nx}" y="${ny + 4.5}" class="nlab">N</text></g>
-    ${skyBand()}
+    <line x1="${fx}" y1="${fy}" x2="${bx}" y2="${by}" class="axis"/>
     <path d="${arc}" class="arc"/>
+    <path d="${arc}" class="arcgrab" data-h="az"><title>Drag round to turn the light</title></path>
     <line x1="${SUN.cx}" y1="${SUN.cy}" x2="${ox}" y2="${oy}" class="shadow"/>
     <line x1="${sx}" y1="${sy}" x2="${SUN.cx}" y2="${SUN.cy}" class="beam"/>
-    <circle cx="${SUN.cx}" cy="${SUN.cy}" r="3" class="centre"/>
-    <circle cx="${fx}" cy="${fy}" r="9" class="foot" data-h="az"/>
-    <g transform="translate(${sx - 13},${sy - 13})" class="sun${isReal(S.az, S.alt) ? '' : ' fake'}" data-h="el"><circle cx="13" cy="13" r="15" class="sunbg"${LIGHTS[S.light] ? ` style="fill:rgb(${LIGHTS[S.light].lit})"` : ''}/><g transform="translate(1,1)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ico('sun', 24).replace(/^<svg[^>]*>|<\/svg>$/g, '')}</g></g>`;
+    <circle cx="${SUN.cx}" cy="${SUN.cy}" r="3.5" class="centre"/>
+    <circle cx="${fx}" cy="${fy}" r="8" class="foot" data-h="az"/>
+    <g transform="translate(${sx - 13},${sy - 13})" class="sun${real ? '' : ' fake'}" data-h="el"><title>Drag along the arc to raise or lower the sun</title><circle cx="13" cy="13" r="15" class="sunbg"${col ? ` style="fill:rgb(${col.map(Math.round)})"` : ''}/><g transform="translate(1,1)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ico('sun', 24).replace(/^<svg[^>]*>|<\/svg>$/g, '')}</g></g>`;
   svg.setAttribute('aria-valuetext', `Light from ${Math.round(S.az)} degrees, sun ${Math.round(S.alt)} degrees high`);
 }
 function sunSet(az, alt, done) {
   S.real = false;
   S.az = Math.round(((az % 360) + 360) % 360); S.alt = Math.round(clamp(alt, 5, 75)); S.light = 'custom';
   ownLight = { az: S.az, alt: S.alt }; $('#az').value = S.az; $('#alt').value = S.alt;
-  if (done) after(); else { ui(); if (!S.d3) draw(); }
+  if (done) relit(); else { ui(); preview(); }
 }
 {
   const svg = $('#sunCtl');
@@ -2177,13 +2201,16 @@ function sunSet(az, alt, done) {
     const h = e.target.closest('[data-h]'); if (!h) return;
     if (h.dataset.h === 'north') { sunNorth = !sunNorth; ui(); e.preventDefault(); return; }
     sunDrag = h.dataset.h; svg.setPointerCapture(e.pointerId); e.preventDefault();
+    // The arc itself is turned by dragging sideways, as if grabbing it (its far side moves with the hand, its near side against it).
+    if (h.classList.contains('arcgrab')) { const [x] = pt(e), [, fy] = sunPt(S.az, 0); sunDrag = { x0: x, az0: S.az, sign: fy < SUN.cy ? 1 : -1 }; }
   });
   svg.addEventListener('pointermove', e => {
     if (!sunDrag) return; const [x, y] = pt(e);
-    if (sunDrag === 'az') sunSet(Math.atan2(x - SUN.cx, -(y - SUN.cy) / SUN.K) / D2R - (S.d3 && !sunNorth ? G3.yaw() / D2R : 0), S.alt);
+    if (typeof sunDrag === 'object') sunSet(sunDrag.az0 + sunDrag.sign * (x - sunDrag.x0) * 1.3, S.alt);
+    else if (sunDrag === 'az') sunSet(Math.atan2(x - SUN.cx, -(y - SUN.cy) / SUN.K) / D2R - (S.d3 && !sunNorth ? G3.yaw() / D2R : 0), S.alt);
     else { let best = S.alt, bd = 1e9; for (let t = 5; t <= 75; t++) { const [qx, qy] = sunPt(S.az, t), d = (qx - x) ** 2 + (qy - y) ** 2; if (d < bd) { bd = d; best = t; } } sunSet(S.az, best); }
   });
-  const end = () => { if (sunDrag) { sunDrag = null; after(); } };
+  const end = () => { if (sunDrag) { sunDrag = null; relit(); } };
   svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
   svg.addEventListener('keydown', e => {
     if (e.key === 'n' || e.key === 'N') { sunNorth = !sunNorth; ui(); e.preventDefault(); return; }
@@ -2195,12 +2222,11 @@ function sunSet(az, alt, done) {
 /* Settings sheet: close button; full screen icon */
 $('#setClose').onclick = () => setSettings(false);
 /* Default light: from the north-west, 30° high, true to the map (the usual reading of relief). */
-$('#lightReset').onclick = () => { S.light = 'custom'; sunSet(LOOK.az, LOOK.alt, true); };
-$('#realSun').onchange = e => { S.real = e.target.checked; if (S.real) { $('#doy').value = S.doy; $('#tm').value = S.tm; realApply(); } else { S.light = 'custom'; after(); } };
-$('#doy').oninput = e => { S.doy = +e.target.value; realApply(false); };
-$('#tm').oninput = e => { S.tm = +e.target.value; realApply(false); };
-for (const id of ['doy', 'tm']) $('#' + id).onchange = () => after();
-$('#nearReal').onclick = () => { const p = nearestReal(S.az, S.alt); if (p) sunSet(p.az, p.alt, true); };
+$('#lightReset').onclick = () => { sunSet(LOOK.az, LOOK.alt, false); relit(); };
+// Moving the date or the time is asking for the real sun.
+$('#doy').oninput = e => { S.real = true; S.doy = +e.target.value; realApply(false); };
+$('#tm').oninput = e => { S.real = true; S.tm = +e.target.value; realApply(false); };
+for (const id of ['doy', 'tm']) $('#' + id).onchange = () => relit();
 document.addEventListener('fullscreenchange', () => { $('#fs').innerHTML = ico(document.fullscreenElement ? 'minimize' : 'maximize', 20); });
 
 /* Tabs */
@@ -2256,7 +2282,7 @@ $('#next').onclick = e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const k = b.dataset.act;
   if (k === 'new') newArea();
-  else if (k === 'scout') { showTab('area'); setTray(true); $('#quickSec').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#load2m').focus(); }
+  else if (k === 'scout') { showTab('area'); setTray(true); if ($('#quickBody').hidden) $('#quickFold').click(); $('#quickSec').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#load2m').focus(); }
   else if (k === 'look') { showTab('look'); setTray(true); }
   else if (k === '3d') $('#d3').click();
   else if (k === '2d') $('#d2').click();
@@ -2415,14 +2441,17 @@ document.addEventListener('keydown', e => {
   else if (e.key === '+' || e.key === '=') S.d3 ? G3.zoom(1 / 1.4) : setZoom(V.z + 1);
   else if (e.key === '-') S.d3 ? G3.zoom(1.4) : setZoom(V.z - 1);
 });
+$('#locate').onclick = () => goHere();
+$('#quickFold').onclick = () => { const open = $('#quickFold').getAttribute('aria-expanded') !== 'true'; $('#quickFold').setAttribute('aria-expanded', open); $('#quickBody').hidden = !open; try { localStorage.setItem('lidar-scout-open', open ? '1' : '0'); } catch {} };
+if (saved('lidar-scout-open') === '1') $('#quickFold').click();
 $('#zin').onclick = () => (S.d3 ? G3.zoom(1 / 1.4) : setZoom(V.z + 1));
 $('#zout').onclick = () => (S.d3 ? G3.zoom(1.4) : setZoom(V.z - 1));
 
-/* Where the device is: the start and HOME when no area is starred. Falls back to the default place. */
+/* Where the device is: only when asked, with the locate button on the map (the browser asks permission then). */
 let here = null;                 // { mx, my, acc } of the device, drawn as a blue dot
-function goDefault() { V.mx = lonToX(CFG.home.lon); V.my = latToY(CFG.home.lat); V.z = CFG.home.z; marker = null; titleLock = null; draw(); idle(); }
+function goDefault() { V.mx = lonToX(CFG.home.lon); V.my = latToY(CFG.home.lat); V.z = CFG.home.z; marker = null; setTitle(CFG.home.title); titleLock = { mx: V.mx, my: V.my, z: V.z }; draw(); idle(); }
 function goHere() {
-  if (!navigator.geolocation) return goDefault();
+  if (!navigator.geolocation) return alertNote('This browser cannot give a location.');
   navigator.geolocation.getCurrentPosition(pos => {
     const { latitude: la, longitude: lo, accuracy: acc } = pos.coords;
     here = { mx: lonToX(lo), my: latToY(la), acc };
@@ -2432,8 +2461,7 @@ function goHere() {
     if (S.d3) { S.d3 = false; ui(); }
     draw(); idle();
   }, err => {
-    alertNote(err.code === 1 ? 'Location not allowed, so the map opened on the default place. Star a saved area (★) to open there instead.' : 'Your location could not be found, so the map opened on the default place.');
-    goDefault();
+    alertNote(err.code === 1 ? 'Location is not allowed for this page. Allow it in the browser (the icon left of the address) to use this button.' : 'Your location could not be found just now.');
   }, { enableHighAccuracy: false, timeout: 12000, maximumAge: 10 * 60 * 1000 });
 }
 
@@ -2520,5 +2548,5 @@ window.__lidar = { G3, tiles, get detail() { return detail; }, detailUsable: () 
   new ResizeObserver(resize).observe($('#stage'));
   ui(); resize(); idle();
   // Opened without a place in the link: go to the landing area, if one is chosen.
-  refreshAreas().then(() => { if (m) return; const la = areas.find(a => a.id === landing); if (la) openArea(la); else goHere(); });
+  refreshAreas().then(() => { if (m) return; const la = areas.find(a => a.id === landing); if (la) openArea(la); else goDefault(); });
 }
