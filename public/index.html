@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
+<script>/* the theme before anything is drawn, so a dark page never flashes light */
+try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark' || (t === 'device' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark'; } catch {}</script>
 <title>LiDAR map</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
@@ -196,6 +198,12 @@
   <button class="ov north" id="north" aria-label="North. In 3D, click to face north." title="North"><span class="nwrap"><b>N</b><i data-i="navigation-2" data-s="20"></i></span></button>
   <div class="ov settings" id="settings" role="dialog" aria-label="Settings" hidden>
     <div class="shead"><h2>Settings</h2><button id="setClose" class="icon" aria-label="Close settings"><i data-i="x" data-s="20"></i></button></div>
+    <h3>Appearance</h3>
+    <div class="seg three" role="group" aria-label="Appearance">
+      <button data-theme="light" aria-pressed="false"><i data-i="sun" data-s="16"></i> Light</button>
+      <button data-theme="dark" aria-pressed="false"><i data-i="moon" data-s="16"></i> Dark</button>
+      <button data-theme="device" aria-pressed="true"><i data-i="monitor" data-s="16"></i> Device</button>
+    </div>
     <div class="rng"><span>Vertical exaggeration</span><output id="exO"></output><input id="ex" type="range" min="1" max="10" step="0.5" value="1"></div>
     <div class="rng"><span>Relief opacity</span><output id="opO"></output><input id="op" type="range" min="0" max="1" step="0.05" value="1"></div>
     <h3>Map underneath</h3>

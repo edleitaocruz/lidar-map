@@ -2,6 +2,7 @@
 //   GET                 list, newest first, with how many of each area's sheets are stored
 //   POST  {area}        add or update one area
 //   POST  {rename: id, name} rename one
+//   POST  {district: id, name} remember which district an area is in (the list is grouped by district)
 //   POST  {landing: id} choose the area the app opens on (null for none)
 //   POST  {dropTrees: id} keep only the area's bare earth: its "with trees" sheets leave the area, and are
 //                       deleted unless another saved area uses them
@@ -22,7 +23,7 @@ function clean(a) {
   if (!a || typeof a !== 'object' || !/^[\w-]{1,40}$/.test(a.id || '') || !byId(a.src)) return null;
   const cells = Array.isArray(a.cells) ? a.cells.slice(0, 400) : [];
   return {
-    id: a.id, src: a.src, name: String(a.name || 'Area').slice(0, 120), custom: !!a.custom, lon: num(a.lon), lat: num(a.lat), rings: Math.max(0, Math.min(20, num(a.rings) || 0)), t: Date.now(),
+    id: a.id, src: a.src, name: String(a.name || 'Area').slice(0, 120), custom: !!a.custom, district: a.district ? String(a.district).slice(0, 60) : null, lon: num(a.lon), lat: num(a.lat), rings: Math.max(0, Math.min(20, num(a.rings) || 0)), t: Date.now(),
     shape: Array.isArray(a.shape) ? a.shape.slice(0, 500).filter(p => Array.isArray(p) && num(p[0]) != null && num(p[1]) != null).map(p => [num(p[0]), num(p[1])]) : null,
     ids: Array.isArray(a.ids) ? a.ids.slice(0, 2000).map(String).filter(x => /^-?\d+_-?\d+$/.test(x)) : null,
     cells: cells.map(c => ({
@@ -54,6 +55,12 @@ export default async req => {
       const name = String(body.name || '').trim().slice(0, 120);
       if (!name) return json({ error: 'empty name' }, 400);
       await store.setJSON(KEY, list.map(a => (a.id === body.rename ? { ...a, name, custom: true } : a)));
+      return json({ ok: true });
+    }
+    if (body && body.district && !body.id) {
+      // The district an area lies in (worked out once by the app from its middle), for grouping the list.
+      const name = String(body.name || '').trim().slice(0, 60); if (!name) return json({ error: 'empty district' }, 400);
+      await store.setJSON(KEY, list.map(a => (a.id === body.district ? { ...a, district: name } : a)));
       return json({ ok: true });
     }
     if (body && body.dropTrees && !body.id) {
@@ -98,6 +105,7 @@ export default async req => {
     }
     const a = clean(body);
     if (!a || a.lon == null || a.lat == null) return json({ error: 'bad area' }, 400);
+    const prev = list.find(x => x.id === a.id); if (!a.district && prev && prev.district) a.district = prev.district;   // kept when the squares change
     const next = [a, ...list.filter(x => x.id !== a.id)].slice(0, 100);
     await store.setJSON(KEY, next);
     return json({ ok: true });

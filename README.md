@@ -75,6 +75,11 @@ OpenStreetMap (caves, outcrops and fossil sites, named rocks, arches, cliffs, go
 close up as hollow diamonds.
 
 Settings also shows what is stored (bare earth and trees separately) and can delete 50 cm sheets no saved area uses, or all 2 m terrain.
+Your areas are listed by district (Portugal's 18 districts, Açores and Madeira; elsewhere the region), alphabetically,
+and by name within each. The district is worked out once from the area's middle and saved with it.
+
+Settings → Appearance switches between a light and a dark panel, or follows the computer's own setting (Device).
+
 Two saved areas can be joined: in one area's menu, **Join with another area…** lists the others (overlapping ones first,
 then neighbours, then by distance); tap one twice and its squares join the first area, which keeps its name. Nothing is
 downloaded or deleted. If only one of the two had trees, the menu offers **Add trees to the rest**. **Change squares**

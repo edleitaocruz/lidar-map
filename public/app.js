@@ -1421,7 +1421,40 @@ function areaSheetDone(u, ok) {
 
 async function refreshAreas() {
   try { const r = await fetch('/api/areas'); if (r.ok) { const j = await r.json(); areas = j.areas; landing = j.landing || null; } } catch {}
-  invalidateBoxes(); ui(); draw();
+  invalidateBoxes(); ui(); draw(); findDistricts();
+}
+
+/* The district of each area, for grouping the list: Portugal's districts and autonomous regions by their ISO codes,
+   from the place-name service; elsewhere its region or country. Worked out once per area and saved with it. */
+const PT_DISTRICTS = { '01': 'Aveiro', '02': 'Beja', '03': 'Braga', '04': 'Bragança', '05': 'Castelo Branco', '06': 'Coimbra', '07': 'Évora', '08': 'Faro',
+  '09': 'Guarda', '10': 'Leiria', '11': 'Lisboa', '12': 'Portalegre', '13': 'Porto', '14': 'Santarém', '15': 'Setúbal', '16': 'Viana do Castelo',
+  '17': 'Vila Real', '18': 'Viseu', '20': 'Açores', '30': 'Madeira' };
+function districtOf(addr = {}) {
+  for (const [k, v] of Object.entries(addr)) { const m = /^ISO3166-2-lvl\d+$/.test(k) && /^PT-(\d\d)$/.exec(v); if (m && PT_DISTRICTS[m[1]]) return PT_DISTRICTS[m[1]]; }
+  if (/madeira/i.test(addr.state || '')) return 'Madeira';
+  if (/a[cç]ores|azores/i.test(addr.state || '')) return 'Açores';
+  return addr.county || addr.state_district || addr.state || addr.country || null;
+}
+let districtBusy = false;
+async function findDistricts() {
+  if (districtBusy) return; districtBusy = true;
+  try {
+    for (const a of areas.filter(a => !a.district)) {
+      const b = boxOf(a.cells.flatMap(c => ringToMerc(c.ring)).concat(a.cells.length ? [] : [[lonToX(a.lon), latToY(a.lat)]]));
+      const lon = xToLon((b[0] + b[2]) / 2), lat = yToLat((b[1] + b[3]) / 2);
+      let j; try { j = await geoFetch(`${CFG.geocoder}/reverse?format=jsonv2&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&zoom=10&accept-language=pt`); } catch { break; }   // busy: try another time
+      const name = districtOf(j && j.address); if (!name) continue;
+      a.district = name; ui();
+      await fetch('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ district: a.id, name }) }).catch(() => {});
+    }
+  } finally { districtBusy = false; }
+}
+const byName = (x, y) => x.localeCompare(y, 'pt', { sensitivity: 'base', numeric: true });
+/** The areas grouped by district (alphabetical), each group sorted by name; areas still being placed come last. */
+function areaGroups() {
+  const g = new Map();
+  for (const a of areas) { const k = a.district || ''; if (!g.has(k)) g.set(k, []); g.get(k).push(a); }
+  return [...g.entries()].sort(([x], [y]) => (!x) - (!y) || byName(x, y)).map(([d, list]) => [d, list.sort((x, y) => byName(x.name, y.name))]);
 }
 
 /** Fits the map to a saved area and makes it the current pin, so it can be grown or reloaded. */
@@ -1599,7 +1632,8 @@ function areaUi() {
   // Saved areas
   $('#pinShow').checked = S.pin; $('#grid').checked = S.grid;
   $('#noAreas').hidden = !!areas.length || AR.making; $('#landHint').hidden = !areas.length;
-  if (!$('#areaList .ren') && !$('#areaList .confirm')) $('#areaList').innerHTML = areas.map(a => {
+  if (!$('#areaList .ren') && !$('#areaList .confirm')) $('#areaList').innerHTML = areaGroups().map(([dist, list]) =>
+    `<li class="grp" role="presentation">${dist ? esc(dist) : 'Finding the district…'}</li>` + list.map(a => {
     const p = areaProg.get(a.id), squares = a.cells.filter(c => c.n).length, home = a.id === landing, open = menuOpen === a.id;
     const st = p && p.done < p.total ? `downloading ${p.done} of ${p.total}` : a.stored >= a.total ? 'stored' : `${a.stored} of ${a.total} sheets stored`;
     const mb = Math.round(a.ownTrees * ((AR.data && AR.data.mbPerSheet) || 10));
@@ -1614,7 +1648,7 @@ function areaUi() {
       ${filesOpen === a.id ? filesBlock(a) : ''}
       <button data-del="${esc(a.id)}" class="danger">${ico('trash-2', 18)}Delete…</button></div>`;
     return `<li${open ? ' class="open"' : ''}><button class="go" data-go="${esc(a.id)}"><b>${esc(a.name)}</b><small>${home ? 'opens here · ' : ''}${squares} square${squares === 1 ? '' : 's'} · ${a.trees ? 'with trees' : 'bare earth'} · ${st}</small></button><button class="sm star" data-home="${esc(a.id)}" aria-pressed="${home}" aria-label="${home ? 'Stop opening the app on' : 'Open the app on'} ${esc(a.name)}" title="${home ? 'The app opens here. Click to undo.' : 'Open the app here'}">${ico('star', 20, home ? 'fill' : '')}</button><button class="sm more" data-menu="${esc(a.id)}" aria-expanded="${open}" aria-label="More for ${esc(a.name)}">${ico('ellipsis-vertical', 20)}</button>${menu}</li>`;
-  }).join('');
+  }).join('')).join('');
   $('#budgetHint').textContent = `This device: about ${BUDGET.squares} squares comfortably${BUDGET.reported ? '' : BUDGET.phone ? ' (a cautious guess: this browser does not report its memory)' : ' (estimated: this browser does not report its memory)'}.`;
 }
 
@@ -1937,6 +1971,17 @@ const setSurf = v => { if (S.mode === 'chm') S.mode = 'hs'; S.surf = v; after();
 $('#vDTM').onclick = () => setSurf('dtm'); $('#vDSM').onclick = () => setSurf('dsm'); $('#vSW').onclick = () => setSurf('sw');
 $('#d2').onclick = () => { if (!S.d3) return; S.d3 = false; ui(); draw(); };
 $('#d3').onclick = async () => { if (S.d3) return; if (S.surf === 'sw') S.surf = 'dtm'; S.d3 = true; ui(); if (!(await G3.enter())) { S.d3 = false; draw(); } ui(); };
+/* Appearance: light, dark, or the device's own setting (applied first by a script in index.html). */
+const THEME_Q = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const t = saved('lidar-theme') || 'device', dark = t === 'dark' || (t === 'device' && THEME_Q.matches);
+  if (dark) document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme;
+  document.querySelectorAll('[data-theme]').forEach(b => b.tagName === 'BUTTON' && b.setAttribute('aria-pressed', b.dataset.theme === t));
+  try { sunUi(); } catch {}
+}
+document.querySelectorAll('button[data-theme]').forEach(b => b.onclick = () => { try { localStorage.setItem('lidar-theme', b.dataset.theme); } catch {} applyTheme(); });
+THEME_Q.addEventListener?.('change', applyTheme);
+applyTheme();
 document.querySelectorAll('[data-base]').forEach(b => b.onclick = () => { const was = S.base; S.base = b.dataset.base; if (was === 'none' && S.base !== 'none' && S.op === 1) S.op = 0.6; if (S.base === 'none') S.op = 1; after(); });
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => { S.mode = b.dataset.m; after(); });
 $('#labels').onchange = e => { S.labels = e.target.checked; S.d3 ? G3.render() : after(); };
