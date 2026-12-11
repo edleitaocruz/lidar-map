@@ -118,6 +118,21 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
     <p class="hint" id="d3Hint" hidden></p>
   </div>
 
+  <div class="sec" id="lightSec" data-for="hs elev lrm">
+    <button class="fold" id="sunFold" aria-expanded="true" aria-controls="sunBody"><h2>Sun</h2><i data-i="chevron-down" data-s="20"></i></button>
+    <div class="sunbox" id="sunBody">
+      <svg id="sunCtl" viewBox="0 0 300 196" role="slider" tabindex="0" aria-label="Light: drag the arc round the disc to turn the light, the sun along the arc to raise or lower it. Arrow keys work too." aria-valuetext=""></svg>
+      <div class="rng ticked"><span>Date</span><output id="doyO"></output><div class="ticks" id="doyTicks" role="group" aria-label="Months"></div><input id="doy" type="range" min="1" max="365" value="172" aria-label="Date"></div>
+      <div class="rng ticked"><span>Time <small>(Portugal clock)</small></span><output id="tmO"></output><div class="ticks" id="tmTicks" role="group" aria-label="Hours"></div><input id="tm" type="range" min="300" max="1320" step="5" value="900" aria-label="Time"></div>
+      <p class="hint" id="lightHint"></p>
+      <div class="two-btn">
+        <button id="realBack" class="wide alt"><i data-i="sun" data-s="18"></i> <span>Real sun</span></button>
+        <button id="lightReset" class="wide alt"><i data-i="rotate-ccw" data-s="18"></i> <span>North-west light</span></button>
+      </div>
+      <div hidden><input id="az" type="range" min="0" max="359" value="315"><output id="azO"></output><input id="alt" type="range" min="5" max="90" value="30"><output id="altO"></output></div>
+    </div>
+  </div>
+
   <div class="sec">
     <h2>Relief style</h2>
     <div class="chips" id="modes">
@@ -157,20 +172,6 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
     <button id="addTrees" class="wide alt" hidden><i data-i="trees" data-s="18"></i> <span>Add trees to this area</span></button>
   </div>
 
-  <div class="sec" id="lightSec" data-for="hs elev lrm">
-    <h2>Sun</h2>
-    <div class="sunbox">
-      <svg id="sunCtl" viewBox="0 0 300 196" role="slider" tabindex="0" aria-label="Light: drag the arc round the disc to turn the light, the sun along the arc to raise or lower it. Arrow keys work too." aria-valuetext=""></svg>
-      <div class="rng ticked"><span>Date</span><output id="doyO"></output><div class="ticks" id="doyTicks" role="group" aria-label="Months"></div><input id="doy" type="range" min="1" max="365" value="172" aria-label="Date"></div>
-      <div class="rng ticked"><span>Time <small>(Portugal clock)</small></span><output id="tmO"></output><div class="ticks" id="tmTicks" role="group" aria-label="Hours"></div><input id="tm" type="range" min="300" max="1320" step="5" value="900" aria-label="Time"></div>
-      <p class="hint" id="lightHint"></p>
-      <div class="two-btn">
-        <button id="realBack" class="wide alt"><i data-i="sun" data-s="18"></i> <span>Real sun</span></button>
-        <button id="lightReset" class="wide alt"><i data-i="rotate-ccw" data-s="18"></i> <span>North-west light</span></button>
-      </div>
-      <div hidden><input id="az" type="range" min="0" max="359" value="315"><output id="azO"></output><input id="alt" type="range" min="5" max="75" value="30"><output id="altO"></output></div>
-    </div>
-  </div>
 
   </section>
 </aside>

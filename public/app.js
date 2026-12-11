@@ -106,7 +106,7 @@ function realDay() {
 function realApply(done = true) {
   const d = realDay(); S.tm = clamp(S.tm, d.rise, d.set);
   const p = solar(d.lat, d.lon, S.doy, S.tm, d.tz), f = (S.tm - d.rise) / Math.max(1, d.set - d.rise);
-  S.az = Math.round(p.az); S.alt = Math.round(clamp(p.alt, 5, 75));
+  S.az = Math.round(p.az); S.alt = Math.round(clamp(p.alt, 5, 90));
   void f; LIGHTS.sun = sunColours(p.az, p.alt); S.light = 'sun';   // the colours of the hour, from the sun's height and side
   $('#az').value = S.az; $('#alt').value = S.alt;
   if (done) after(); else { ui(); preview(); }
@@ -2266,7 +2266,7 @@ function sunUi() {
 }
 function sunSet(az, alt, done) {
   S.real = false;
-  S.az = Math.round(((az % 360) + 360) % 360); S.alt = Math.round(clamp(alt, 5, 75)); S.light = 'custom';
+  S.az = Math.round(((az % 360) + 360) % 360); S.alt = Math.round(clamp(alt, 5, 90)); S.light = 'custom';
   ownLight = { az: S.az, alt: S.alt }; $('#az').value = S.az; $('#alt').value = S.alt;
   if (done) relit(); else { ui(); preview(); }
 }
@@ -2284,7 +2284,13 @@ function sunSet(az, alt, done) {
     if (!sunDrag) return; const [x, y] = pt(e);
     if (typeof sunDrag === 'object') sunSet(sunDrag.az0 + sunDrag.sign * (x - sunDrag.x0) * 1.3, S.alt);
     else if (sunDrag === 'az') sunSet(Math.atan2(x - SUN.cx, -(y - SUN.cy) / SUN.K) / D2R - (S.d3 && !sunNorth ? G3.yaw() / D2R : 0), S.alt);
-    else { let best = S.alt, bd = 1e9; for (let t = 5; t <= 75; t++) { const [qx, qy] = sunPt(S.az, t), d = (qx - x) ** 2 + (qy - y) ** 2; if (d < bd) { bd = d; best = t; } } sunSet(S.az, best); }
+    else {
+      // The sun travels the whole arc, horizon to horizon: past the top it comes down the other side,
+      // so the light turns round (azimuth + 180°) while its height falls again.
+      let best = null, bd = 1e9;
+      for (let t = 5; t <= 175; t++) { const [qx, qy] = t <= 90 ? sunPt(S.az, t) : sunPt(S.az + 180, 180 - t), d = (qx - x) ** 2 + (qy - y) ** 2; if (d < bd) { bd = d; best = t; } }
+      if (best <= 90) sunSet(S.az, best); else { sunSet(S.az + 180, 180 - best); }
+    }
   });
   const end = () => { if (sunDrag) { sunDrag = null; relit(); } };
   svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
@@ -2527,6 +2533,8 @@ document.addEventListener('keydown', e => {
   else if (e.key === '-') S.d3 ? G3.zoom(1.4) : setZoom(V.z - 1);
 });
 $('#locate').onclick = () => goHere();
+$('#sunFold').onclick = () => { const open = $('#sunFold').getAttribute('aria-expanded') !== 'true'; $('#sunFold').setAttribute('aria-expanded', open); $('#sunBody').hidden = !open; try { localStorage.setItem('lidar-sun-open', open ? '1' : '0'); } catch {} sunYaw = null; ui(); };
+if (saved('lidar-sun-open') === '0') $('#sunFold').click();
 $('#quickFold').onclick = () => { const open = $('#quickFold').getAttribute('aria-expanded') !== 'true'; $('#quickFold').setAttribute('aria-expanded', open); $('#quickBody').hidden = !open; try { localStorage.setItem('lidar-scout-open', open ? '1' : '0'); } catch {} };
 if (saved('lidar-scout-open') === '1') $('#quickFold').click();
 $('#zin').onclick = () => (S.d3 ? G3.zoom(1 / 1.4) : setZoom(V.z + 1));
