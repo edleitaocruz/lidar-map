@@ -1556,6 +1556,9 @@ function areaUi() {
   $('#step1').hidden = step !== 1; $('#step2').hidden = step !== 2; $('#step3').hidden = step !== 3;
   $('#pinBtn').setAttribute('aria-pressed', AR.pinning); lbl($('#pinBtn'), AR.pinning ? 'Tap the map… (cancel)' : 'Drop a pin');
   $('#drawBtn').setAttribute('aria-pressed', !!AR.drawing); lbl($('#drawBtn'), AR.drawing ? 'Drawing… (cancel)' : 'Draw a shape'); $('#pinBtn').disabled = $('#drawBtn').disabled = !can;
+  // Step 1 shows what is happening now: drawing (where New area starts), placing the pin, or the choice between them.
+  $('#drawNow').hidden = !AR.drawing; $('#pinNow').hidden = !AR.pinning || !!AR.drawing; $('#howChoose').hidden = !!AR.drawing || AR.pinning;
+  if (AR.drawing) { const n = AR.drawing.pts.length; $('#s1Finish').disabled = n < 3; lbl($('#s1Finish'), n < 3 ? `Finish (${n}/3)` : 'Finish'); $('#s1Undo').disabled = !n; }
   $('#treesOn').checked = AR.trees;
   if (step === 2) {
     const sm = areaSummary(), k = AR.rings, side = 2 * k + 1, cellsMode = AR.mode === 'cells';
@@ -2235,6 +2238,10 @@ function finishDrawing() {
   fetchArea({ poly: ll }); ui(); draw();
 }
 $('#drawBtn').onclick = $('#redrawBtn').onclick = startDrawing;
+$('#s1Finish').onclick = finishDrawing;
+$('#s1Undo').onclick = () => { if (AR.drawing) { AR.drawing.pts.pop(); ui(); draw(); } };
+$('#s1Pin').onclick = () => { AR.drawing = null; setPinning(true); ui(); draw(); };
+$('#s1Draw').onclick = () => { setPinning(false); startDrawing(); };
 $('#drawCancel').onclick = () => { AR.drawing = null; ui(); draw(); };
 $('#drawUndo').onclick = () => { if (AR.drawing) { AR.drawing.pts.pop(); ui(); draw(); } };
 $('#drawDone').onclick = finishDrawing;

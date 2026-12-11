@@ -22,7 +22,7 @@ async def main():
         print('  tab:', await pg.get_attribute('#tab-area', 'aria-selected'))
         await pg.click('#newBtn'); await pg.wait_for_timeout(300)
         await pg.screenshot(path=SH + 'f02_step1.png'); print('2 next:', await nxt())
-        await pg.click('#pinBtn'); await pg.wait_for_timeout(200); print('3 next:', await nxt())
+        await pg.click('#s1Pin'); await pg.wait_for_timeout(200); print('3 next:', await nxt())
         await pg.mouse.click(820, 410); await pg.wait_for_timeout(2500)
         await pg.click('#ringMore'); await pg.wait_for_timeout(2500)
         await pg.screenshot(path=SH + 'f03_step2.png'); print('4 next:', await nxt()); print('  cost:', await pg.inner_text('#areaCost'))

@@ -311,3 +311,8 @@ button.icon:hover{background:var(--hover)}
 .areas .menu .join button small{color:var(--mute);font-size:12px}
 .areas .menu .join button.ask,.areas .menu .join button.ask svg{color:var(--blue)}
 .areas .menu .join button.ask{background:var(--blueTint,#e8f0fe)}
+/* New area, step 1: what is happening now */
+.howbox{background:var(--blueTint);border-radius:12px;padding:10px 12px;margin:4px 0}
+.howbox p{display:flex;gap:10px;align-items:flex-start;margin:0 0 10px;font-size:14px;line-height:1.4}
+.howbox p svg{flex:none;color:var(--blueInk);margin-top:2px}
+.howbox button.text{margin-top:6px;padding-left:0}
