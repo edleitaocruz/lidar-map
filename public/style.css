@@ -62,7 +62,7 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 .amhead b{font-weight:500;font-size:15px}.amhead small{color:var(--mute)}
 #menuNew{margin:4px 0 2px}
 
-.tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;margin:10px -16px 0;border-bottom:0}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:10px -16px 0;border-bottom:0}
 .tabs button{background:transparent;border:0;border-bottom:3px solid transparent;min-height:48px;cursor:pointer;color:var(--mute);font-weight:500;font-size:15px;display:flex;align-items:center;justify-content:center;gap:6px}
 .tabs button:hover:not(:disabled){background:var(--hover)}
 .tabs button[aria-selected=true]{color:var(--blueInk);border-bottom-color:var(--blue);background:var(--blueTint);font-weight:700}
@@ -379,3 +379,34 @@ button.fold:hover h2{color:var(--blueInk)}
 #sunCtl{user-select:none;-webkit-user-select:none;-moz-user-select:none;touch-action:none}
 #sunCtl text{pointer-events:none}
 #sunCtl .nbtn text{pointer-events:none}
+/* Places tab: areas and notes */
+.libseg{margin-bottom:12px}
+.libseg b{font-weight:500;color:var(--mute);margin-left:2px}
+#libAreas .areas{margin:0 -8px}
+.notes{list-style:none;margin:8px -8px 0;padding:0}
+.notes li button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:10px;padding:8px 10px;color:var(--ink);cursor:pointer;font:inherit}
+.notes li button:hover{background:var(--hover)}
+.notes .nt{display:flex;flex-direction:column;gap:2px}
+.notes .nt small{color:var(--mute);font-size:12.5px;display:flex;align-items:center;gap:4px}
+.notes .ntags{display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
+.notes .ntags i{font-style:normal;font-size:11.5px;padding:1px 7px;border-radius:9px;background:var(--amberTint);color:var(--ink)}
+.notes li.empty{padding:4px 2px}
+#noteNew{margin-bottom:6px}
+.chips.small .chip{font-size:12.5px;padding:3px 9px;min-height:0}
+#noteView .back{padding-left:0;margin-bottom:4px}
+#noteView .ntitle{font-size:18px;margin:4px 0 2px}
+#noteView .ntext{margin:10px 0;line-height:1.5;word-wrap:break-word}
+#noteView .ntext a{color:var(--blueInk)}
+.nphotos{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}
+.nphotos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;display:block}
+.nphotos .ph{aspect-ratio:1;border-radius:8px;background:var(--field);display:grid;place-items:center;font-size:11px;color:var(--mute)}
+#noteView .fld{display:flex;flex-direction:column;gap:4px;margin:10px 0;font-weight:500;font-size:13px}
+#noteView .fld small{font-weight:400;color:var(--mute)}
+#noteView .fld input,#noteView .fld textarea{font:inherit;font-weight:400;font-size:14px;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:8px;padding:8px 10px;resize:vertical}
+#noteView .fld input:focus,#noteView .fld textarea:focus{outline:none;border-color:var(--blue)}
+#noteView .filebtn{display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
+#noteView .danger{color:var(--red);margin-top:6px}
+.nkform{display:flex;flex-direction:column;gap:6px}
+.nkform input{height:38px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink);padding:0 10px;font:inherit}
+#nkDone{display:flex;flex-direction:column;gap:6px}
+#nkDone:not([hidden]){display:flex}

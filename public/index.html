@@ -20,15 +20,9 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
     <span class="placeRow"><span id="title">Portugal</span></span>
     <span class="areasPill"><i data-i="map-pin" data-s="16"></i><span>Your areas</span><b id="areaCount"></b><i data-i="chevron-down" data-s="18"></i></span>
   </button>
-  <div class="areasmenu" id="areasMenu" hidden>
-    <div class="amhead"><b>Your areas</b><small>50 cm</small></div>
-    <p class="hint" id="noAreas">None yet. A new area downloads detailed 50 cm terrain for the 1 km squares you choose.</p>
-    <ul class="areas" id="areaList"></ul>
-    <p class="hint" id="landHint" hidden><i data-i="star" data-s="14"></i> marks the area the app opens on.</p>
-    <button id="menuNew" class="text"><i data-i="plus" data-s="18"></i> <span>New area</span></button>
-  </div>
   <nav class="tabs" role="tablist" aria-label="Options">
     <button role="tab" id="tab-area" aria-controls="p-area" data-tab="area" aria-selected="true" aria-label="Find and load terrain" title="Find and load terrain"><i data-i="search" data-s="22"></i></button>
+    <button role="tab" id="tab-lib" aria-controls="p-lib" data-tab="lib" aria-selected="false" title="Your places: saved areas and notes"><i data-i="map-pin" data-s="22"></i><span>Places</span></button>
     <button role="tab" id="tab-look" aria-controls="p-look" data-tab="look" aria-selected="false" title="Scene: the terrain in 3D, its light and style"><i data-i="mountain" data-s="22"></i><span>Scene</span></button>
   </nav>
   <p class="next" id="next" aria-live="polite"></p>
@@ -105,6 +99,29 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
     <div class="source" id="source"></div>
     <p class="hint" id="budgetHint"></p>
   </div>
+  </section>
+
+  <section class="panel" id="p-lib" role="tabpanel" aria-labelledby="tab-lib" hidden>
+    <div class="seg two libseg" role="group" aria-label="Places">
+      <button data-lib="areas" aria-pressed="true"><i data-i="grid-2x2" data-s="16"></i> Areas <b id="libAreasN"></b></button>
+      <button data-lib="notes" aria-pressed="false"><i data-i="sticky-note" data-s="16"></i> Notes <b id="libNotesN"></b></button>
+    </div>
+    <div id="libAreas">
+      <p class="hint" id="noAreas">None yet. A new area downloads detailed 50 cm terrain for the 1 km squares you choose.</p>
+      <ul class="areas" id="areaList"></ul>
+      <p class="hint" id="landHint" hidden><i data-i="star" data-s="14"></i> marks the area the app opens on.</p>
+      <button id="menuNew" class="text"><i data-i="plus" data-s="18"></i> <span>New area</span></button>
+    </div>
+    <div id="libNotes" hidden>
+      <div id="noteBrowse">
+        <button id="noteNew" class="wide"><i data-i="plus" data-s="18"></i> <span>New note</span></button>
+        <p class="hint" id="notesState"></p>
+        <div class="search small" id="noteFindBox"><i data-i="search" data-s="18" class="sico"></i><input id="noteFind" type="search" placeholder="Find in notes" autocomplete="off"></div>
+        <div class="chips small" id="noteTags"></div>
+        <ul class="notes" id="noteList"></ul>
+      </div>
+      <div id="noteView" hidden></div>
+    </div>
   </section>
 
   <section class="panel" id="p-look" role="tabpanel" aria-labelledby="tab-look" hidden>
@@ -222,6 +239,18 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
     <p class="hint warn" id="lblStat" hidden></p>
     <button id="resetLook" class="wide alt"><i data-i="rotate-ccw" data-s="18"></i> <span>Reset to defaults</span></button>
     <p class="hint">Style, light, colours, map, exaggeration and these switches go back as they started. Your areas and downloads are kept.</p>
+    <h3>Notes</h3>
+    <p class="hint" id="nkState"></p>
+    <div id="nkForm" class="nkform">
+      <input id="nkRepo" placeholder="your-name/lidar-notes" autocomplete="off" aria-label="GitHub repository for notes">
+      <input id="nkToken" type="password" placeholder="GitHub access token (github_pat_…)" autocomplete="off" aria-label="GitHub access token">
+      <button id="nkSave" class="wide alt"><i data-i="key-round" data-s="18"></i> <span>Save the notes key</span></button>
+    </div>
+    <div id="nkDone" hidden>
+      <button id="nkCopy" class="wide alt"><i data-i="copy" data-s="18"></i> <span>Copy the key for the iPad</span></button>
+      <button id="nkFolder" class="wide alt"><i data-i="folder-open" data-s="18"></i> <span>Show the notes folder</span></button>
+      <button id="nkForget" class="text">Forget the key on this Mac</button>
+    </div>
     <h3>Storage</h3>
     <p class="hint" id="stoText">…</p>
     <div class="row sto">

@@ -16,6 +16,7 @@ process.env.DGT_AUTH_BASE ||= 'http://127.0.0.1:9100';
 if (!process.env.NO_CREDS) { process.env.DGT_EMAIL ||= 'test@example.pt'; process.env.DGT_PASSWORD ||= 'secret'; }
 
 const fake = await import('./fake-dgt.mjs');
+const fakeGh = await import('./fake-github.mjs');
 await fake.start();
 const { terrariumPNG } = await import('../lib/png.mjs');
 const { tileToLonLat } = await import('../lib/geo.mjs');
@@ -67,6 +68,8 @@ function geoTiff(w, h, z, x0, y0, rx, ry) {
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost:8888');
   const cors = { 'Access-Control-Allow-Origin': '*' };
+  if (await fakeGh.handle(req, res, url)) return;
+  if (url.pathname === '/fake/gh-files') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(fakeGh.peek())); return; }
   // Fake global terrain: smooth hills, Terrarium tiles.
   let m = /^\/fake\/global\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(url.pathname);
   if (m) {

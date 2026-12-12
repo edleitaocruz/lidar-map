@@ -2,6 +2,7 @@
 // shading from raw elevation tiles, and a plain WebGL2 3D view.
 import { parseCoords, fmtCoords, couldSwap } from './coords.js';
 import { ico, hydrateIcons, iconPath, drawIcon } from './icons.js';
+import { Notes, shrinkPhoto, linkify } from './field/notes-core.js';
 hydrateIcons();
 const $ = s => document.querySelector(s);
 const MAPC = '#8ab4f8';   // areas, pin and drawing on the dark map (Google's blue for dark maps)
@@ -631,7 +632,7 @@ let lblErr = '';
 let lblBusy = 0;
 const PLACE_RANK = { city: [0, 9, 17], town: [1, 10, 15.5], village: [2, 12, 14], suburb: [3, 13, 13], hamlet: [4, 13.5, 13], neighbourhood: [5, 14.5, 12.5], locality: [6, 14.5, 12.5], isolated_dwelling: [7, 15, 12], peak: [5, 13, 12.5], archaeological_site: [4, 13, 12.5], ruins: [6, 14, 12],
   // Official geosites show early; geological features volunteers mapped in OpenStreetMap only close up.
-  geosite: [2, 10.5, 13], 'geodiversity site': [3, 12, 12.5],
+  note: [0, 10, 12.5], geosite: [2, 10.5, 13], 'geodiversity site': [3, 12, 12.5],
   cave_entrance: [6, 14, 11.5], geological: [6, 14, 11.5], rock: [7, 14.5, 11.5], stone: [7, 14.5, 11.5], arch: [6, 14, 11.5], cliff: [7, 14.5, 11.5],
   gorge: [6, 13.5, 11.5], sinkhole: [7, 14.5, 11.5], volcano: [5, 13, 12], dune: [7, 14.5, 11.5], waterfall: [6, 14, 11.5] };
 const GEO_OSM = new Set(['cave_entrance', 'geological', 'rock', 'stone', 'arch', 'cliff', 'gorge', 'sinkhole', 'volcano', 'dune', 'waterfall']);
@@ -720,8 +721,8 @@ function labelItems(x0, y0, x1, y1, z) {
     if (t.st === 'ok') items.push(...t.items);
   }
   lblFetchNext();
-  items.push(...geoIn(x0, y0, x1, y1));
-  return items.filter(p => PLACE_RANK[p.kind] && z >= PLACE_RANK[p.kind][1] && (isGeo(p) ? S.geo : S.labels)).sort((a, b) => PLACE_RANK[a.kind][0] - PLACE_RANK[b.kind][0]);
+  items.push(...geoIn(x0, y0, x1, y1), ...noteItems(x0, y0, x1, y1));
+  return items.filter(p => PLACE_RANK[p.kind] && z >= PLACE_RANK[p.kind][1] && (p.kind === 'note' ? true : isGeo(p) ? S.geo : S.labels)).sort((a, b) => PLACE_RANK[a.kind][0] - PLACE_RANK[b.kind][0]);
 }
 /** One place name at screen x, y (font size fixed on screen), skipped if it would overlap one already drawn. */
 function drawLabel(ctx, p, x, y, scale, boxes) {
@@ -731,7 +732,12 @@ function drawLabel(ctx, p, x, y, scale, boxes) {
   const w = ctx.measureText(label).width, ly = special ? y - fs * 0.9 : y, box = [x - w / 2 - 3, ly - fs * 0.6, x + w / 2 + 3, ly + fs * 0.6];
   if (boxes.some(b => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) return false;
   boxes.push(box);
-  if (geo) {
+  if (p.kind === 'note') {
+    // A note: an amber pin (outlined while it is being placed).
+    const r = 5.5 * scale; ctx.beginPath(); ctx.arc(x, y - r * 1.6, r, Math.PI * 0.8, Math.PI * 2.2); ctx.lineTo(x, y); ctx.closePath();
+    ctx.lineWidth = 1.8 * scale; ctx.strokeStyle = '#fff'; ctx.fillStyle = p.editing ? 'rgba(242,196,107,.55)' : '#e8a33d'; ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y - r * 1.6, r * 0.38, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
+  } else if (geo) {
     // A diamond: filled for an official geosite, hollow for a feature from OpenStreetMap.
     const d = (p.src ? 4.6 : 3.8) * scale;
     ctx.beginPath(); ctx.moveTo(x, y - d); ctx.lineTo(x + d, y); ctx.lineTo(x, y + d); ctx.lineTo(x - d, y); ctx.closePath();
@@ -744,7 +750,7 @@ function drawLabel(ctx, p, x, y, scale, boxes) {
     ctx.fill();
   }
   ctx.lineWidth = 3.5 * scale; ctx.strokeStyle = 'rgba(250,248,242,0.92)'; ctx.strokeText(label, x, ly);
-  ctx.fillStyle = geo ? (p.src ? '#6a1b9a' : '#4a2a5a') : p.kind === 'archaeological_site' || p.kind === 'ruins' ? '#7a2e12' : '#1d211e'; ctx.fillText(label, x, ly);
+  ctx.fillStyle = p.kind === 'note' ? '#7a4a00' : geo ? (p.src ? '#6a1b9a' : '#4a2a5a') : p.kind === 'archaeological_site' || p.kind === 'ruins' ? '#7a2e12' : '#1d211e'; ctx.fillText(label, x, ly);
   return box;
 }
 function drawLabels(ctx, cw, ch, wx0, wy0, ws, scale, boxes = []) {
@@ -754,6 +760,7 @@ function drawLabels(ctx, cw, ch, wx0, wy0, ws, scale, boxes = []) {
     const x = (p.mx - wx0) / ws, y = (wy0 - p.my) / ws;
     if (x < -50 || y < -20 || x > cw + 50 || y > ch + 20) continue;
     const box = drawLabel(ctx, p, x, y, scale, boxes);
+    if (box && p.kind === 'note' && scale === 1 && !p.editing) NOTES.hits.push({ box: [Math.min(box[0], x - 9), Math.min(box[1], y - 18), Math.max(box[2], x + 9), Math.max(box[3], y + 3)], n: p.note });
     if (box && p.src && scale === 1) GEO.hits.push({ box: [Math.min(box[0], x - 7), Math.min(box[1], y - 7), Math.max(box[2], x + 7), Math.max(box[3], y + 7)], p });
   }
   ctx.restore();
@@ -800,7 +807,7 @@ function paintOver() {
   // Squares and pin first; place names then avoid the pin and its name.
   const taken = drawAreas(cOver);
   if (MEAS.pts.length) { const [a, b] = MEAS.pts; drawMeasure(cOver, [toScr(a[0], a[1]), ...(b ? [toScr(b[0], b[1])] : [])], b ? measText() : '', taken); }
-  GEO.hits = [];
+  GEO.hits = []; NOTES.hits = [];
   if (S.base !== 'map') drawGeoAreas(cOver);
   if ((S.labels || S.geo) && S.base !== 'map') { const r = res(); drawLabels(cOver, W, H, V.mx - W / 2 * r, V.my + H / 2 * r, r, 1, taken); }
   const p = plan();
@@ -2261,15 +2268,174 @@ $('#measDone').onclick = () => measureSet(false);
 $('#measClear').onclick = () => { MEAS.pts = []; MEAS.r = null; measUi(); S.d3 ? G3.render() : draw(); };
 
 /* Your areas: the place name opens them. */
+/* Places: your areas and your notes, in their own tab (the "Your areas" button opens it too). */
+let libTab = saved('lidar-lib') || 'areas';
+function setLib(t) {
+  libTab = t; try { localStorage.setItem('lidar-lib', t); } catch {}
+  document.querySelectorAll('[data-lib]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lib === t));
+  $('#libAreas').hidden = t !== 'areas'; $('#libNotes').hidden = t !== 'notes';
+  if (t === 'notes') notesUi();
+}
 function setAreasMenu(open) {
   $('#areaCount').textContent = areas.length || '';
-  $('#areasMenu').hidden = !open; $('#placeBtn').setAttribute('aria-expanded', open);
-  if (!open) { menuOpen = null; dropAsk = null; } ui();
+  if (open) { showTab('lib'); setLib('areas'); }
+  else { menuOpen = null; dropAsk = null; }
+  ui();
 }
-$('#placeBtn').onclick = e => { e.stopPropagation(); setAreasMenu($('#areasMenu').hidden); };
-$('#areasMenu').addEventListener('pointerdown', e => e.stopPropagation());
-document.addEventListener('pointerdown', e => { if (!$('#areasMenu').hidden && !e.target.closest('#placeBtn')) setAreasMenu(false); });
+$('#placeBtn').onclick = e => { e.stopPropagation(); setAreasMenu(true); };
+document.querySelectorAll('[data-lib]').forEach(b => (b.onclick = () => setLib(b.dataset.lib)));
 $('#menuNew').onclick = () => { setAreasMenu(false); newArea(); };
+
+/* ---------- Notes: about places, with text, links, tags and photos; kept in your private GitHub repository
+   (public/field/notes-core.js), shared with the field viewer, and copied as files into a folder (iCloud Drive). ---------- */
+const NOTES = { store: Notes({ api: qs.get('notesapi') || 'https://api.github.com' }), list: [], key: null, folder: '', icloud: false,
+  state: '', syncing: false, hits: [], open: null, edit: null, pending: [], tag: '', find: '', dropAsk: false, urls: new Map() };
+async function notesInit() {
+  const j = await fetch('/api/notes').then(r => r.json()).catch(() => ({}));
+  NOTES.key = j.key || null; NOTES.folder = j.folder || ''; NOTES.icloud = !!j.icloud; NOTES.store.setKey(NOTES.key);
+  await notesRefresh(); notesSync(); setInterval(notesSync, 60000);
+  window.addEventListener('online', notesSync);
+}
+async function notesRefresh() { NOTES.list = await NOTES.store.list(); NOTES.waiting = await NOTES.store.waiting(); notesUi(); S.d3 ? G3.render() : draw(); }
+async function notesSync() {
+  if (!NOTES.key || NOTES.syncing) { notesUi(); return; }
+  NOTES.syncing = true; notesUi();
+  const r = await NOTES.store.sync(); NOTES.syncing = false;
+  NOTES.state = r.ok ? '' : r.offline ? 'offline' : r.error;
+  await notesRefresh(); notesMirror();
+}
+/** Copies each new or changed note (and its photos) into the notes folder as plain files. */
+let mirroring = false;
+async function notesMirror() {
+  if (mirroring) return; mirroring = true;
+  try {
+    let done = {}; try { done = JSON.parse(localStorage.getItem('lidar-mirrored') || '{}'); } catch {}
+    for (const n of await NOTES.store.listAll()) {
+      if (done[n.id] === n.updated) continue;
+      const r = await fetch('/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mirror: n }) }).then(r => r.json()).catch(() => null);
+      if (!r || r.error) continue;
+      let all = true;
+      for (const f of r.missing || []) {
+        const url = await NOTES.store.photoURL(f); if (!url) { all = false; continue; }
+        const blob = await (await fetch(url)).blob(); URL.revokeObjectURL(url);
+        const w = await fetch(`/api/notes?f=${encodeURIComponent(f)}&note=${encodeURIComponent(JSON.stringify({ id: n.id, title: n.title, created: n.created }))}`, { method: 'PUT', body: blob }).catch(() => null);
+        if (!w || !w.ok) all = false;
+      }
+      if (all) done[n.id] = n.updated;
+    }
+    try { localStorage.setItem('lidar-mirrored', JSON.stringify(done)); } catch {}
+  } finally { mirroring = false; }
+}
+const noteWhen = n => new Date(n.created).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+function notesShown() {
+  const f = fold(NOTES.find.trim());
+  return NOTES.list.filter(n => (!NOTES.tag || (n.tags || []).includes(NOTES.tag)) && (!f || fold(`${n.title} ${n.text} ${(n.tags || []).join(' ')}`).includes(f)));
+}
+function notesUi() {
+  $('#libNotesN').textContent = NOTES.list.length || ''; $('#libAreasN').textContent = areas.length || '';
+  if ($('#libNotes').hidden) return;
+  const waiting = NOTES.waiting || 0;
+  $('#notesState').innerHTML = !NOTES.key ? `Notes stay on this Mac until you connect your private GitHub repository: ${ico('settings', 14)} Settings → Notes.`
+    : NOTES.syncing ? `${ico('refresh-cw', 14)} Syncing…` : NOTES.state === 'offline' ? `${ico('cloud-off', 14)} Offline: changes are kept and sent later.`
+    : NOTES.state ? `<span class="warn">${esc(NOTES.state)}</span>` : `Kept in ${esc(NOTES.key.repo)}${NOTES.folder ? `, with a copy in ${NOTES.icloud ? 'iCloud Drive' : 'the notes folder'}` : ''}.`;
+  $('#noteBrowse').hidden = !!(NOTES.open || NOTES.edit); $('#noteView').hidden = !(NOTES.open || NOTES.edit);
+  if (NOTES.edit) return noteEditUi();
+  if (NOTES.open) return noteViewUi();
+  const tags = [...new Set(NOTES.list.flatMap(n => n.tags || []))].sort(byName);
+  $('#noteTags').innerHTML = tags.map(t => `<button class="chip${NOTES.tag === t ? ' on' : ''}" data-ntag="${esc(t)}" aria-pressed="${NOTES.tag === t}">${ico('tag', 13)} ${esc(t)}</button>`).join('');
+  $('#noteFindBox').hidden = NOTES.list.length < 4;
+  const shown = notesShown(), cx = V.mx, cy = V.my;
+  $('#noteList').innerHTML = !NOTES.list.length ? '<li class="empty"><p class="hint">No notes yet. <b>New note</b> places one in the middle of the map; you can move it by clicking the map.</p></li>'
+    : !shown.length ? '<li class="empty"><p class="hint">No notes match.</p></li>'
+    : shown.map(n => {
+      const d = Math.hypot(lonToX(n.lon) - cx, latToY(n.lat) - cy) * Math.cos(n.lat * D2R);
+      return `<li><button data-nopen="${esc(n.id)}"><span class="nt"><b>${esc(n.title || 'Untitled')}</b><small>${noteWhen(n)} · ${fmtLen(d)} away${n.photos?.length ? ` · ${ico('camera', 12)} ${n.photos.length}` : ''}</small>${n.tags?.length ? `<span class="ntags">${n.tags.map(t => `<i>${esc(t)}</i>`).join('')}</span>` : ''}</span></button></li>`;
+    }).join('');
+}
+async function photoThumbs(list) {
+  const out = [];
+  for (const p of list) { if (!NOTES.urls.has(p.f)) NOTES.urls.set(p.f, await NOTES.store.photoURL(p.f)); out.push(NOTES.urls.get(p.f)); }
+  return out;
+}
+async function noteViewUi() {
+  const n = NOTES.list.find(x => x.id === NOTES.open); if (!n) { NOTES.open = null; return notesUi(); }
+  $('#noteView').innerHTML = `<button class="text back" id="nBack">${ico('arrow-left', 18)} All notes</button>
+    <h3 class="ntitle">${esc(n.title || 'Untitled')}</h3><p class="hint">${noteWhen(n)} · ${fmtCoords(n)}</p>
+    ${n.tags?.length ? `<div class="chips small">${n.tags.map(t => `<span class="chip">${ico('tag', 13)} ${esc(t)}</span>`).join('')}</div>` : ''}
+    <div class="ntext">${linkify(n.text) || '<span class="hint">No text.</span>'}</div>
+    <div class="nphotos" id="nPhotos">${(n.photos || []).map(() => '<span class="ph"></span>').join('')}</div>
+    <div class="two-btn"><button class="wide alt" id="nGo">${ico('locate', 18)} <span>On the map</span></button><button class="wide alt" id="nEdit">${ico('pen-line', 18)} <span>Edit</span></button></div>
+    <button class="text danger" id="nDel">${ico('trash-2', 16)} ${NOTES.dropAsk ? 'Tap again to remove this note' : 'Remove'}</button>`;
+  $('#nBack').onclick = () => { NOTES.open = null; NOTES.dropAsk = false; notesUi(); };
+  $('#nGo').onclick = () => noteGo(n);
+  $('#nEdit').onclick = () => { NOTES.edit = { ...n, tags: [...(n.tags || [])] }; NOTES.pending = []; notesUi(); draw(); };
+  $('#nDel').onclick = async () => { if (!NOTES.dropAsk) { NOTES.dropAsk = true; return noteViewUi(); } NOTES.dropAsk = false; await NOTES.store.remove(n.id); NOTES.open = null; await notesRefresh(); notesSync(); };
+  const urls = await photoThumbs(n.photos || []);
+  $('#nPhotos').innerHTML = urls.map((u, i) => u ? `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="Photo ${i + 1}"></a>` : '<span class="ph">not here yet</span>').join('');
+}
+function noteGo(n) {
+  if (S.d3) $('#d2').click();
+  V.mx = lonToX(n.lon); V.my = latToY(n.lat); if (V.z < 15) V.z = 16; draw(); idle();
+}
+async function noteEditUi() {
+  const n = NOTES.edit, isNew = !n.id;
+  const tags = [...new Set(NOTES.list.flatMap(x => x.tags || []))].filter(t => !n.tags.includes(t)).sort(byName).slice(0, 12);
+  $('#noteView').innerHTML = `<h3 class="ntitle">${isNew ? 'New note' : 'Edit note'}</h3>
+    <label class="fld">Title<input id="neTitle" value="${esc(n.title || '')}" placeholder="What is here"></label>
+    <label class="fld">Text <small>links become clickable</small><textarea id="neText" rows="6" placeholder="Notes, observations, links…">${esc(n.text || '')}</textarea></label>
+    <label class="fld">Tags <small>separated by commas</small><input id="neTags" value="${esc(n.tags.join(', '))}" placeholder="e.g. dolmen, to visit"></label>
+    ${tags.length ? `<div class="chips small">${tags.map(t => `<button class="chip" data-addtag="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>` : ''}
+    <div class="fld">Photos<div class="nphotos" id="nePhotos"></div><label class="wide alt filebtn">${ico('image-plus', 18)} <span>Add photos</span><input type="file" id="neFiles" accept="image/*" multiple hidden></label></div>
+    <p class="hint">${ico('crosshair', 14)} Position: ${fmtCoords(n)}. Click the map to move it.</p>
+    <div class="two-btn"><button class="wide alt" id="neCancel">Cancel</button><button class="wide" id="neSave">${ico('check', 18)} <span>Save</span></button></div>`;
+  const keep = () => { n.title = $('#neTitle').value; n.text = $('#neText').value; n.tags = $('#neTags').value.split(',').map(t => t.trim()).filter(Boolean).filter((t, i, a) => a.indexOf(t) === i); };
+  for (const id of ['neTitle', 'neText', 'neTags']) $('#' + id).oninput = keep;
+  $('#noteView').querySelectorAll('[data-addtag]').forEach(b => (b.onclick = () => { keep(); n.tags.push(b.dataset.addtag); noteEditUi(); }));
+  $('#neFiles').onchange = async e => { keep(); for (const f of e.target.files) { try { NOTES.pending.push(await shrinkPhoto(f)); } catch {} } noteEditUi(); };
+  $('#neCancel').onclick = () => { NOTES.edit = null; NOTES.pending = []; notesUi(); draw(); };
+  $('#neSave').onclick = async () => {
+    keep(); $('#neSave').disabled = true;
+    const saved = await NOTES.store.save(n, NOTES.pending);
+    NOTES.edit = null; NOTES.pending = []; NOTES.open = saved.id; await notesRefresh(); notesSync();
+  };
+  const old = await photoThumbs(n.photos || []), fresh = NOTES.pending.map(p => URL.createObjectURL(p.blob));
+  $('#nePhotos').innerHTML = [...old, ...fresh].map(u => (u ? `<img src="${u}" alt="">` : '<span class="ph"></span>')).join('');
+}
+$('#noteNew').onclick = () => {
+  NOTES.open = null; NOTES.pending = [];
+  NOTES.edit = { title: '', text: '', tags: NOTES.tag ? [NOTES.tag] : [], lat: yToLat(V.my), lon: xToLon(V.mx), photos: [] };
+  if (S.d3) $('#d2').click();
+  notesUi(); draw(); setTimeout(() => $('#neTitle')?.focus(), 30);
+};
+$('#noteList').onclick = e => { const b = e.target.closest('[data-nopen]'); if (!b) return; NOTES.open = b.dataset.nopen; NOTES.dropAsk = false; notesUi(); const n = NOTES.list.find(x => x.id === NOTES.open); if (n) noteGo(n); };
+$('#noteTags').onclick = e => { const b = e.target.closest('[data-ntag]'); if (!b) return; NOTES.tag = NOTES.tag === b.dataset.ntag ? '' : b.dataset.ntag; notesUi(); };
+$('#noteFind').oninput = e => { NOTES.find = e.target.value; notesUi(); };
+/** Notes on the map (2D and 3D), as label items; the one being edited shows where it will be saved. */
+function noteItems(x0, y0, x1, y1) {
+  const out = [];
+  for (const n of NOTES.list) { if (NOTES.edit && NOTES.edit.id === n.id) continue; const mx = lonToX(n.lon), my = latToY(n.lat); if (mx >= x0 && mx <= x1 && my >= y0 && my <= y1) out.push({ kind: 'note', name: n.title || 'Note', mx, my, note: n }); }
+  if (NOTES.edit) out.push({ kind: 'note', name: NOTES.edit.title || 'New note', mx: lonToX(NOTES.edit.lon), my: latToY(NOTES.edit.lat), note: NOTES.edit, editing: true });
+  return out;
+}
+/* Settings → Notes: the key (your repository and an access token), and the key for the iPad. */
+function nkUi() {
+  const k = NOTES.key; $('#nkForm').hidden = !!k; $('#nkDone').hidden = !k;
+  $('#nkState').innerHTML = k ? `Connected to <b>${esc(k.repo)}</b>. ${NOTES.folder ? `A copy of every note goes to ${NOTES.icloud ? '<b>iCloud Drive → LiDAR notes</b>' : `<code>${esc(NOTES.folder)}</code>`}.` : ''}`
+    : 'Notes are kept in a <b>private GitHub repository</b> of yours, so the Mac and the iPad share them. Make an empty private repository (e.g. lidar-notes) and a fine-grained access token for it with <b>Contents: read and write</b> (GitHub → Settings → Developer settings → Fine-grained tokens), then enter both here.';
+}
+$('#nkSave').onclick = async () => {
+  const r = await fetch('/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: { repo: $('#nkRepo').value, token: $('#nkToken').value } }) }).then(r => r.json()).catch(e => ({ error: e.message }));
+  if (r.error) return alertNote(r.error);
+  NOTES.key = r.key; NOTES.store.setKey(r.key); $('#nkToken').value = ''; nkUi(); notesSync();
+};
+$('#nkForget').onclick = async () => { await fetch('/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: null }) }); NOTES.key = null; NOTES.store.setKey(null); nkUi(); notesUi(); };
+$('#nkCopy').onclick = async () => {
+  const code = 'lidar-notes:' + btoa(JSON.stringify(NOTES.key));
+  try { await navigator.clipboard.writeText(code); alertNote('Key copied. On the iPad, open Notes in the field page and paste it once.'); } catch { alertNote(code); }
+};
+$('#nkFolder').onclick = () => fetch('/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reveal: true }) });
+setLib(libTab);
+notesInit().then(nkUi);
 
 /* More styles */
 $('#moreStyles').onclick = () => { moreOpen = !moreOpen; ui(); };
@@ -2368,6 +2534,7 @@ function showTab(t) {
   try { localStorage.setItem('lidar-tab', t); } catch {}
   // Area work (pins, squares, scouting) happens on the 2D map.
   if (t === 'area' && S.d3) $('#d2').click();
+  if (t === 'lib') { setLib(libTab); $('#placeBtn').setAttribute('aria-expanded', true); } else $('#placeBtn').setAttribute('aria-expanded', false);
   nextUi();
 }
 document.querySelectorAll('.tabs [data-tab]').forEach(b => b.onclick = () => {
@@ -2619,6 +2786,14 @@ const up2 = e => {
     else if (!last || Math.hypot(last[0] - tap.x, last[1] - tap.y) > 5) { d.pts.push([mx, my]); ui(); draw(); }
   }
   else if (MEAS.on && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') { const [mx, my] = toWld(tap.x, tap.y); measureAdd(mx, my); }
+  else if (NOTES.edit && !AR.editing && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') {
+    // Editing a note: a click on the map moves it there.
+    const [mx, my] = toWld(tap.x, tap.y); NOTES.edit.lat = yToLat(my); NOTES.edit.lon = xToLon(mx); notesUi(); draw();
+  }
+  else if (!AR.editing && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup' && NOTES.hits.some(({ box: b }) => tap.x >= b[0] && tap.x <= b[2] && tap.y >= b[1] && tap.y <= b[3])) {
+    const h = NOTES.hits.find(({ box: b }) => tap.x >= b[0] && tap.x <= b[2] && tap.y >= b[1] && tap.y <= b[3]);
+    NOTES.open = h.n.id; NOTES.dropAsk = false; showTab('lib'); setLib('notes'); notesUi();
+  }
   else if (!AR.editing && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup' && GEO.hits.length) {
     const h = GEO.hits.find(({ box: b }) => tap.x >= b[0] && tap.x <= b[2] && tap.y >= b[1] && tap.y <= b[3]); geoCard(h ? h.p : null);
   }
