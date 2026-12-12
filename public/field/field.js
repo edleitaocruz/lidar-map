@@ -20,6 +20,7 @@ function fromPT(x, y) {
   return [(lon0 + (d - (1 + 2 * T1 + C1) * d ** 3 / 6 + (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * ep2 + 24 * T1 * T1) * d ** 5 / 120) / c) / D, lat / D];
 }
 
+import { Notes, shrinkPhoto, linkify } from './notes-core.js';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -68,6 +69,7 @@ async function open(slug) {
   resize(); fit(); busy(null); draw();
   savedUi();
   gpsStart();   // by default the view follows you (the browser asks for permission the first time)
+  nbRefresh(); nbSync(); setInterval(nbSync, 60000); window.addEventListener('online', nbSync);
 }
 function fit() { const [x0, y0, x1, y1] = bbox; V.cx = (x0 + x1) / 2; V.cy = (y0 + y1) / 2; V.s = Math.min(W / (x1 - x0), H / (y1 - y0)) * 0.9; }
 function busy(t) { $('#busy').hidden = !t; if (t) $('#busy').textContent = t; }
@@ -121,14 +123,16 @@ function paint() {
     for (const g of meta.geosites || []) if (g.ring) for (const r of g.ring) { ctx.beginPath(); r.forEach(([e, n], i) => (i ? ctx.lineTo(X(e), Y(n)) : ctx.moveTo(X(e), Y(n)))); ctx.closePath(); ctx.fill(); ctx.stroke(); }
     ctx.restore();
   }
-  if (showNames) labels();
+  labels();
   measureDraw();
   gpsDraw();
   scaleUi();
 }
 /** Names and geosites. proj(p) gives the screen point and the scale there (px per metre), or null when not shown. */
 function labelsWith(g, proj) {
-  const boxes = [], all = [...(meta.geosites || []).map(q => ({ ...q, geo: 1, r: 1 })), ...(meta.labels || [])].sort((p, q) => (p.r || 5) - (q.r || 5));
+  const notes = NB.list.filter(n => !(NB.edit && NB.edit.id === n.id)).map(n => ({ t: n.title || 'Note', e: n._e, n: n._n, note: n, r: 0 }));
+  if (NB.edit) notes.push({ t: NB.edit.title || 'New note', e: NB.edit._e, n: NB.edit._n, note: NB.edit, r: -1, editing: true });
+  const boxes = [], all = [...notes, ...(showNames ? [...(meta.geosites || []).map(q => ({ ...q, geo: 1, r: 1 })), ...(meta.labels || [])] : [])].sort((p, q) => (p.r || 5) - (q.r || 5));
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
   for (const p of all) {
     p._box = null;
@@ -142,10 +146,12 @@ function labelsWith(g, proj) {
     if (boxes.some(b => b[0] < bx[2] && b[2] > bx[0] && b[1] < bx[3] && b[3] > bx[1])) continue;
     if (at[3] && at[3]()) continue;   // hidden behind the terrain (3D): checked only for names that would be drawn
     boxes.push(bx); p._box = bx;
-    if (p.geo) { g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y); g.lineTo(x, y + 5); g.lineTo(x - 5, y); g.closePath(); g.fillStyle = '#ab47bc'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.stroke(); }
+    if (p.note) { const r = 6.5; g.beginPath(); g.arc(x, y - r * 1.6, r, Math.PI * 0.8, Math.PI * 2.2); g.lineTo(x, y); g.closePath(); g.fillStyle = p.editing ? 'rgba(242,196,107,.6)' : '#e8a33d'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); g.beginPath(); g.arc(x, y - r * 1.6, r * 0.38, 0, 7); g.fillStyle = '#fff'; g.fill(); }
+    else if (p.geo) { g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y); g.lineTo(x, y + 5); g.lineTo(x - 5, y); g.closePath(); g.fillStyle = '#ab47bc'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.stroke(); }
     else { g.beginPath(); g.arc(x, y, 2.6, 0, 7); g.fillStyle = '#1d211e'; g.fill(); g.strokeStyle = 'rgba(250,248,242,.9)'; g.lineWidth = 1.5; g.stroke(); }
-    g.lineWidth = 3.2; g.strokeStyle = 'rgba(250,248,242,.92)'; g.strokeText(p.t, x, y - 8);
-    g.fillStyle = p.geo ? '#6a1b9a' : '#1d211e'; g.fillText(p.t, x, y - 8);
+    const ty = p.note ? y - 20 : y - 8;
+    g.lineWidth = 3.2; g.strokeStyle = 'rgba(250,248,242,.92)'; g.strokeText(p.t, x, ty);
+    g.fillStyle = p.note ? '#7a4a00' : p.geo ? '#6a1b9a' : '#1d211e'; g.fillText(p.t, x, ty);
   }
   return all.filter(p => p._box);
 }
@@ -214,6 +220,9 @@ async function tapGround(e, n) {
 const redraw = () => (mode3d ? G3.draw() : draw());
 async function tapAt(x, y) {
   const e = E(x), n = N(y);
+  if (NB.edit && sheetView === 'edit') { noteMove(e, n); return; }
+  const nh = (labels.drawn || []).find(p => p.note && !p.editing && x >= p._box[0] - 6 && x <= p._box[2] + 6 && y >= p._box[1] - 14 && y <= p._box[3] + 6);
+  if (nh) return noteOpen(nh.note.id);
   if (MEAS.on) return tapGround(e, n);
   const hit = (labels.drawn || []).find(p => p.geo && x >= p._box[0] && x <= p._box[2] && y >= p._box[1] && y <= p._box[3] + 8);
   if (hit) return card(`<b>${esc(hit.t)}</b><p>${hit.kind === 'geodiversity site' ? 'Geodiversity site' : 'Geosite'}${hit.rel ? ` · ${esc(String(hit.rel).toLowerCase())} relevance` : ''}${hit.where ? ` · ${esc(hit.where)}` : ''}</p>${hit.link ? `<p><a href="${esc(hit.link)}" target="_blank" rel="noopener">Its record</a> (needs a connection)</p>` : ''}`);
@@ -257,11 +266,11 @@ $('#bLabels').onclick = () => { showNames = !showNames; $('#bLabels').setAttribu
 /* ---------- touch: pan, pinch, tap (2D) ---------- */
 {
   const pts = new Map(); let tap = null, pinch = null;
-  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); tap = pts.size === 1 ? { x: e.clientX, y: e.clientY, moved: false, t: performance.now() } : null; pinch = null; });
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); tap = pts.size === 1 ? { x: e.clientX, y: e.clientY, moved: false, t: performance.now() } : null; pinch = null; longPress(tap, () => [E(e.clientX), N(e.clientY)]); });
   cv.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId)) return; const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
     if (pts.size === 1) {
-      if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 6) tap.moved = true;
+      if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 6) { tap.moved = true; clearTimeout(longT); }
       if (!tap || tap.moved) { V.cx -= (e.clientX - px) / V.s; V.cy += (e.clientY - py) / V.s; unfollow(); draw(); }
     } else if (pts.size === 2) {
       const [[ax, ay], [bx, by]] = [...pts.values()], mx = (ax + bx) / 2, my = (ay + by) / 2, d = Math.hypot(ax - bx, ay - by);
@@ -269,9 +278,108 @@ $('#bLabels').onclick = () => { showNames = !showNames; $('#bLabels').setAttribu
       pinch = { mx, my, d }; unfollow();
     }
   });
-  const up = e => { if (tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') tapAt(e.clientX, e.clientY); pts.delete(e.pointerId); if (pts.size < 2) pinch = null; tap = null; };
+  const up = e => { clearTimeout(longT); if (tap && !tap.moved && pts.size === 1 && e.type === 'pointerup' && !longFired) tapAt(e.clientX, e.clientY); pts.delete(e.pointerId); if (pts.size < 2) pinch = null; tap = null; };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('wheel', e => { e.preventDefault(); unfollow(); const e0 = E(e.clientX), n0 = N(e.clientY); V.s = clamp(V.s * Math.exp(-e.deltaY * 0.0015), 0.01, 12); V.cx = e0 - (e.clientX - W / 2) / V.s; V.cy = n0 + (e.clientY - H / 2) / V.s; draw(); }, { passive: false });
+}
+
+/* ---------- notes: your notes about places (shared with the Mac through your private GitHub repository) ---------- */
+const NB = { store: Notes({ api: new URLSearchParams(location.search).get('ghapi') || 'https://api.github.com' }), list: [], open: null, edit: null, pending: [], tag: '', find: '', state: '', urls: new Map(), dropAsk: false };
+let sheetView = null, longT = null, longFired = false;
+const notesKey = () => { try { return JSON.parse(localStorage.getItem('lidar-notes-key') || 'null'); } catch { return null; } };
+NB.store.setKey(notesKey());
+const ptOf = n => { [n._e, n._n] = toPT(n.lon, n.lat); return n; };
+const onMap = n => bbox && n._e >= bbox[0] && n._e <= bbox[2] && n._n >= bbox[1] && n._n <= bbox[3];
+async function nbRefresh() { NB.list = (await NB.store.list()).map(ptOf); NB.waiting = await NB.store.waiting(); if (sheetView && sheetView !== 'edit') sheetUi(); redraw(); }
+async function nbSync() { if (!notesKey()) return; NB.syncing = true; if (sheetView === 'list') sheetUi(); const r = await NB.store.sync(); NB.syncing = false; NB.state = r.ok ? '' : r.offline ? 'offline' : r.error; await nbRefresh(); }
+function longPress(tap, where) {
+  clearTimeout(longT); longFired = false; if (!tap) return;
+  longT = setTimeout(() => { if (tap.moved) return; const p = where(); if (!p) return; longFired = true; noteNew(p[0], p[1], 'where you pressed'); }, 650);
+}
+function noteNew(e, n, how) {
+  const [lon, lat] = fromPT(e, n);
+  NB.edit = ptOf({ title: '', text: '', tags: NB.tag ? [NB.tag] : [], lat, lon, photos: [], _how: how }); NB.pending = []; NB.open = null;
+  sheet('edit'); redraw();
+}
+function noteMove(e, n) { const [lon, lat] = fromPT(e, n); Object.assign(NB.edit, { lat, lon, _how: 'where you tapped' }); ptOf(NB.edit); sheetUi(); redraw(); }
+function noteOpen(id) { NB.open = id; NB.dropAsk = false; sheet('note'); }
+function sheet(v) { sheetView = v; $('#sheet').hidden = !v; $('#bNotes').setAttribute('aria-pressed', !!v); if (v) sheetUi(); }
+$('#bNotes').onclick = () => { if (sheetView) { if (sheetView === 'edit' && !confirmLeave()) return; NB.edit = null; sheet(null); redraw(); } else sheet(notesKey() ? 'list' : 'connect'); };
+const confirmLeave = () => !NB.edit || (!NB.edit.title && !NB.edit.text && !NB.pending.length) || confirm('Leave this note without saving?');
+const when = n => new Date(n.created).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+async function thumbs(list) { const out = []; for (const p of list) { if (!NB.urls.has(p.f)) NB.urls.set(p.f, await NB.store.photoURL(p.f)); out.push(NB.urls.get(p.f)); } return out; }
+function bigPhoto(u) { const d = document.createElement('div'); d.className = 'photo-big'; d.innerHTML = `<img src="${u}" alt="">`; d.onclick = () => d.remove(); document.body.appendChild(d); }
+async function sheetUi() {
+  const el = $('#sheet'), head = t => `<h2>${t}<button class="x" id="shX" aria-label="Close">×</button></h2>`;
+  const bindX = () => ($('#shX').onclick = () => { if (sheetView === 'edit' && !confirmLeave()) return; NB.edit = null; sheet(null); redraw(); });
+  if (sheetView === 'connect') {
+    el.innerHTML = `${head('Notes')}<p class="muted">Your notes live in your private GitHub repository, shared with the Mac. To connect this device once: on the Mac, <b>Settings → Notes → Copy the key for the iPad</b>, then paste it here.</p>
+      <input id="nkIn" placeholder="lidar-notes:…" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn" id="nkGo">Connect</button><p class="muted warn" id="nkErr"></p>`;
+    bindX();
+    $('#nkGo').onclick = async () => {
+      try { const k = JSON.parse(atob($('#nkIn').value.trim().replace(/^lidar-notes:/, ''))); if (!k.repo || !k.token) throw 0; localStorage.setItem('lidar-notes-key', JSON.stringify(k)); NB.store.setKey(k); sheet('list'); nbSync(); }
+      catch { $('#nkErr').textContent = 'That is not a notes key. Copy it again on the Mac.'; }
+    };
+    return;
+  }
+  if (sheetView === 'list') {
+    const f = NB.find.trim().toLowerCase(), tags = [...new Set(NB.list.flatMap(n => n.tags || []))].sort();
+    const shown = NB.list.filter(n => (!NB.tag || (n.tags || []).includes(NB.tag)) && (!f || `${n.title} ${n.text} ${(n.tags || []).join(' ')}`.toLowerCase().includes(f)));
+    const from = GPS.pos || { e: V.cx, n: V.cy };
+    const state = NB.syncing ? 'Syncing…' : NB.state === 'offline' ? 'Offline: new notes are kept here and sent later.' : NB.state ? `<span class="warn">${esc(NB.state)}</span>` : NB.waiting ? `${NB.waiting} change${NB.waiting === 1 ? '' : 's'} waiting to be sent.` : 'Up to date.';
+    el.innerHTML = `${head('Notes')}<button class="btn" id="nNew">+ New note ${GPS.pos ? 'here' : 'in the middle'}</button><p class="muted">${state} A long press on the map also makes a note there.</p>
+      ${NB.list.length > 4 ? `<input id="nFind" type="search" placeholder="Find in notes" value="${esc(NB.find)}">` : ''}
+      ${tags.length ? `<div class="tagrow">${tags.map(t => `<button class="tag${NB.tag === t ? ' on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
+      <ul>${shown.map(n => `<li><button data-id="${esc(n.id)}"><b>${esc(n.title || 'Untitled')}</b><small>${when(n)} · ${onMap(n) ? `${km(Math.hypot(n._e - from.e, n._n - from.n))} ${GPS.pos ? 'from you' : 'away'}` : 'not on this map'}${n.photos?.length ? ` · ${n.photos.length} photo${n.photos.length === 1 ? '' : 's'}` : ''}${n.tags?.length ? ` · ${n.tags.map(esc).join(', ')}` : ''}</small></button></li>`).join('') || '<li><p class="muted">No notes yet.</p></li>'}</ul>`;
+    bindX();
+    $('#nNew').onclick = () => { const p = GPS.pos || { e: V.cx, n: V.cy }; noteNew(p.e, p.n, GPS.pos ? 'at your position' : 'in the middle of the map'); };
+    $('#nFind') && ($('#nFind').oninput = e => { NB.find = e.target.value; const c = e.target.selectionStart; sheetUi().then(() => { const i = $('#nFind'); i.focus(); i.setSelectionRange(c, c); }); });
+    el.querySelectorAll('[data-t]').forEach(b => (b.onclick = () => { NB.tag = NB.tag === b.dataset.t ? '' : b.dataset.t; sheetUi(); }));
+    el.querySelectorAll('[data-id]').forEach(b => (b.onclick = () => noteOpen(b.dataset.id)));
+    return;
+  }
+  if (sheetView === 'note') {
+    const n = NB.list.find(x => x.id === NB.open); if (!n) return sheet('list');
+    el.innerHTML = `${head(esc(n.title || 'Untitled'))}<p class="muted">${when(n)}${GPS.pos && onMap(n) ? ` · ${km(Math.hypot(n._e - GPS.pos.e, n._n - GPS.pos.n))} from you` : ''}</p>
+      ${n.tags?.length ? `<div class="tagrow">${n.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
+      <div class="ntext">${linkify(n.text) || '<span class="muted">No text.</span>'}</div><div class="phs" id="nPh"></div>
+      ${onMap(n) ? '<button class="btn alt" id="nShow">Show on the map</button>' : '<p class="muted">This place is outside this area’s map.</p>'}
+      <div class="row"><button class="btn alt" id="nBack">All notes</button><button class="btn alt" id="nEdit">Edit</button></div>
+      <button class="btn alt warn" id="nDel">${NB.dropAsk ? 'Tap again to remove' : 'Remove'}</button>`;
+    bindX();
+    $('#nBack').onclick = () => sheet('list');
+    $('#nEdit').onclick = () => { NB.edit = ptOf({ ...n, tags: [...(n.tags || [])], _how: 'where it was' }); NB.pending = []; sheet('edit'); redraw(); };
+    $('#nShow') && ($('#nShow').onclick = () => { unfollow(); if (mode3d) G3.centre(n._e, n._n); else { V.cx = n._e; V.cy = n._n; if (V.s < 0.5) V.s = 0.8; } redraw(); });
+    $('#nDel').onclick = async () => { if (!NB.dropAsk) { NB.dropAsk = true; return sheetUi(); } await NB.store.remove(n.id); NB.open = null; sheet('list'); await nbRefresh(); nbSync(); };
+    const urls = await thumbs(n.photos || []);
+    $('#nPh') && ($('#nPh').innerHTML = urls.map(u => (u ? `<img src="${u}" alt="">` : '')).join(''));
+    $('#nPh')?.querySelectorAll('img').forEach(i => (i.onclick = () => bigPhoto(i.src)));
+    return;
+  }
+  if (sheetView === 'edit') {
+    const n = NB.edit, tags = [...new Set(NB.list.flatMap(x => x.tags || []))].filter(t => !n.tags.includes(t)).sort().slice(0, 14);
+    el.innerHTML = `${head(n.id ? 'Edit note' : 'New note')}
+      <label>Title<input id="eT" value="${esc(n.title || '')}" placeholder="What is here"></label>
+      <label>Text<textarea id="eX" rows="5" placeholder="Observations, links…">${esc(n.text || '')}</textarea></label>
+      <label>Tags, separated by commas<input id="eG" value="${esc(n.tags.join(', '))}" autocapitalize="off"></label>
+      ${tags.length ? `<div class="tagrow">${tags.map(t => `<button class="tag" data-add="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>` : ''}
+      <div class="phs" id="ePh"></div><label class="filebtn">Add photos (camera or library)<input type="file" id="eF" accept="image/*" multiple hidden></label>
+      <p class="muted">Placed ${esc(n._how || '')}. Tap the map to move it.</p>
+      <div class="row"><button class="btn alt" id="eC">Cancel</button><button class="btn" id="eS">Save</button></div>`;
+    bindX();
+    const keep = () => { n.title = $('#eT').value; n.text = $('#eX').value; n.tags = $('#eG').value.split(',').map(t => t.trim()).filter(Boolean).filter((t, i, a) => a.indexOf(t) === i); };
+    for (const id of ['eT', 'eX', 'eG']) $('#' + id).oninput = () => { keep(); if (id === 'eT') redraw(); };
+    el.querySelectorAll('[data-add]').forEach(b => (b.onclick = () => { keep(); n.tags.push(b.dataset.add); sheetUi(); }));
+    $('#eF').onchange = async e => { keep(); busy('Preparing photos…'); for (const f of e.target.files) { try { NB.pending.push(await shrinkPhoto(f)); } catch {} } busy(null); sheetUi(); };
+    $('#eC').onclick = () => { const back = n.id; NB.edit = null; NB.pending = []; back ? noteOpen(back) : sheet('list'); redraw(); };
+    $('#eS').onclick = async () => {
+      keep(); $('#eS').disabled = true; const { _how, _e, _n, ...clean } = n;
+      const saved = await NB.store.save(clean, NB.pending); NB.edit = null; NB.pending = [];
+      await nbRefresh(); noteOpen(saved.id); nbSync();
+    };
+    const urls = [...await thumbs(n.photos || []), ...NB.pending.map(p => URL.createObjectURL(p.blob))];
+    $('#ePh') && ($('#ePh').innerHTML = urls.map(u => (u ? `<img src="${u}" alt="">` : '')).join(''));
+  }
 }
 
 /* ---------- 3D ---------- */
@@ -369,7 +477,7 @@ const G3 = (() => {
       }
       return false;
     };
-    if (showNames) labelsWith(g, p => {
+    labels.drawn3 = labelsWith(g, p => {
       const h = heightAt(p.e, p.n); if (h !== h) return null;
       const q = proj(p.e, p.n, h); if (!q) return null;
       return [q[0], q[1], q[2], () => hidden(q[3], q[4], q[5])];
@@ -436,10 +544,10 @@ const G3 = (() => {
   function leave() { c.style.display = 'none'; $('#ov3').style.display = 'none'; }
   // Touch: one finger turns the view, two pinch (zoom) and move (pan).
   const pts = new Map(); let pinch = null, tap = null;
-  c.addEventListener('pointerdown', e => { c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); pinch = null; tap = pts.size === 1 ? { x: e.clientX, y: e.clientY, moved: false } : null; });
+  c.addEventListener('pointerdown', e => { c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); pinch = null; tap = pts.size === 1 ? { x: e.clientX, y: e.clientY, moved: false } : null; longPress(tap, () => pick(e.clientX, e.clientY)); });
   c.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId)) return; const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
-    if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 6) tap.moved = true;
+    if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 6) { tap.moved = true; clearTimeout(longT); }
     if (pts.size === 1 && tap && !tap.moved) return;
     unfollow();
     if (pts.size === 1) { cam.yaw -= (e.clientX - px) * 0.006; cam.pitch = clamp(cam.pitch + (e.clientY - py) * 0.005, 0.08, 1.5); draw(); }
@@ -453,7 +561,7 @@ const G3 = (() => {
       pinch = { mx, my, d };
     }
   });
-  const up = e => { if (tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') { const g = pick(e.clientX, e.clientY); if (g) tapGround(g[0], g[1]); } pts.delete(e.pointerId); if (pts.size < 2) pinch = null; tap = null; };
+  const up = e => { clearTimeout(longT); if (tap && !tap.moved && pts.size === 1 && e.type === 'pointerup' && !longFired) { const nh = (labels.drawn3 || []).find(p => p.note && !p.editing && e.clientX >= p._box[0] - 6 && e.clientX <= p._box[2] + 6 && e.clientY >= p._box[1] - 14 && e.clientY <= p._box[3] + 6); if (nh) noteOpen(nh.note.id); else { const g = pick(e.clientX, e.clientY); if (g) (NB.edit && sheetView === 'edit' ? noteMove(g[0], g[1]) : tapGround(g[0], g[1])); } } pts.delete(e.pointerId); if (pts.size < 2) pinch = null; tap = null; };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
   c.addEventListener('wheel', e => { e.preventDefault(); unfollow(); cam.dist = clamp(cam.dist * Math.exp(e.deltaY * 0.0015), 30, 40000); draw(); }, { passive: false });
   /** The view turns around your position: the model's centre moves to it. */

@@ -89,6 +89,21 @@ viewer (`public/field/`) that shows your GPS position and compass heading, and k
   the link in Safari, tap the download button to keep it offline, and Share → Add to Home Screen for an app icon.
 - GPS needs the https link (Safari gives positions only to secure pages); the compass asks its own permission.
 
+**Places** (the third tab, also opened by "Your areas") holds your **Areas** and your **Notes**. A note has a title,
+text (links become clickable), tags and photos, and a position: **New note** puts it in the middle of the map, and a
+click on the map moves it while editing. Notes show on the map as amber pins (2D and 3D); click one to open it. They
+can be searched and filtered by tag.
+- Notes are kept in a **private GitHub repository** of yours (one JSON file per note, photos beside it), so the Mac
+  and the field viewer share them; each device also keeps them offline and sends changes when it can. Set it up in
+  **Settings → Notes**: an empty private repository (e.g. `lidar-notes`) and a fine-grained access token for it with
+  *Contents: read and write*. The key is kept in `.notes-key` (readable only by your account).
+- Every note is also copied as plain files into **iCloud Drive → LiDAR notes** (a folder per note: `note.md` with its
+  date, tags, position and a map link, and its photos), or `NOTES_FOLDER`.
+- In the field viewer, the notes button lists all notes (with their distance from you; places outside the package's
+  map are listed but not shown); **New note here** uses your GPS position, a long press on the map or the model
+  places one there, and photos come from the camera or the library. Connect it once with **Settings → Notes → Copy
+  the key for the iPad** on the Mac.
+
 Your areas are listed by district (Portugal's 18 districts, Açores and Madeira; elsewhere the region), alphabetically,
 and by name within each. The district is worked out once from the area's middle and saved with it.
 
