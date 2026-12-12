@@ -67,6 +67,7 @@ async function open(slug) {
   bbox = [x0, y0, x1, y1];
   resize(); fit(); busy(null); draw();
   savedUi();
+  gpsStart();   // by default the view follows you (the browser asks for permission the first time)
 }
 function fit() { const [x0, y0, x1, y1] = bbox; V.cx = (x0 + x1) / 2; V.cy = (y0 + y1) / 2; V.s = Math.min(W / (x1 - x0), H / (y1 - y0)) * 0.9; }
 function busy(t) { $('#busy').hidden = !t; if (t) $('#busy').textContent = t; }
@@ -168,25 +169,38 @@ function gpsDraw() {
   const p = GPS.pos; if (!p) return;
   youDot(ctx, X(p.e), Y(p.n), Math.max(8, p.acc * V.s), GPS.head != null ? (GPS.head - 90) * D : null);
 }
+/* Following you: by default the view keeps your position in the middle. Panning, zooming or turning the view lets
+   you look around; the GPS button brings you back to the middle. */
+const gpsUi = () => { $('#bGps').setAttribute('aria-pressed', GPS.follow ? 'true' : 'false'); $('#bGps').classList.toggle('half', GPS.on && !GPS.follow); };
+function centreOnYou() { if (!GPS.pos) return; V.cx = GPS.pos.e; V.cy = GPS.pos.n; if (mode3d) G3.centre(GPS.pos.e, GPS.pos.n); redraw(); }
+function unfollow() { if (GPS.follow) { GPS.follow = false; gpsUi(); } }
 function gpsStart() {
   if (!navigator.geolocation) return card('<b>No location</b><p>This browser cannot give a position.</p>');
-  // The compass (heading) needs its own permission on iPhone and iPad, asked from this tap.
-  try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) DeviceOrientationEvent.requestPermission().then(s => s === 'granted' && compass()).catch(() => {}); else compass(); } catch {}
-  GPS.on = true; GPS.follow = true; $('#bGps').setAttribute('aria-pressed', 'true');
+  GPS.on = true; GPS.follow = true; gpsUi();
   let first = true;
   GPS.watch = navigator.geolocation.watchPosition(pos => {
     const [e, n] = toPT(pos.coords.longitude, pos.coords.latitude); GPS.pos = { e, n, acc: pos.coords.accuracy };
-    const [x0, y0, x1, y1] = bbox, inside = e >= x0 && e <= x1 && n >= y0 && n <= y1;
-    if (first) { first = false; if (!inside) { const d = Math.hypot(clamp(e, x0, x1) - e, clamp(n, y0, y1) - n); card(`<b>You are ${km(d)} from this area</b><p>The map stays on the area; your position shows when it is in view.</p>`); GPS.follow = false; $('#bGps').setAttribute('aria-pressed', 'false'); } }
-    if (GPS.follow) { V.cx = e; V.cy = n; if (V.s < 0.5) V.s = 0.5; }
-    mode3d ? G3.draw() : draw();
-  }, err => { card(`<b>No position</b><p>${err.code === 1 ? 'Location is not allowed for this page: Settings → Privacy → Location Services → Safari Websites.' : 'The position could not be found just now.'}</p>`); gpsStop(); },
+    const [x0, y0, x1, y1] = bbox, inside = e >= x0 - 300 && e <= x1 + 300 && n >= y0 - 300 && n <= y1 + 300;
+    if (first) {
+      first = false;
+      if (!inside) { const d = Math.hypot(clamp(e, x0, x1) - e, clamp(n, y0, y1) - n); card(`<b>You are ${km(d)} from this area</b><p>The view stays on the area; your position shows when it is in view.</p>`); GPS.follow = false; gpsUi(); }
+      else if (!mode3d && V.s < 0.5) V.s = 0.5;   // close enough to see where you are
+    }
+    if (GPS.follow) centreOnYou(); else redraw();
+  }, err => { if (err.code === 1) card('<b>No position</b><p>Location is not allowed for this page: Settings → Privacy → Location Services → Safari Websites.</p>'); gpsStop(); },
   { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
 }
-function gpsStop() { if (GPS.watch != null) navigator.geolocation.clearWatch(GPS.watch); GPS.on = GPS.follow = false; GPS.watch = null; $('#bGps').setAttribute('aria-pressed', 'false'); }
+function gpsStop() { if (GPS.watch != null) navigator.geolocation.clearWatch(GPS.watch); GPS.on = GPS.follow = false; GPS.watch = null; gpsUi(); redraw(); }
 function compass() { window.addEventListener('deviceorientation', e => { const h = e.webkitCompassHeading ?? (e.absolute && e.alpha != null ? 360 - e.alpha : null); if (h != null) { GPS.head = h; if (GPS.pos) (mode3d ? draw3() : draw()); } }, true); }
 let q3 = false; const draw3 = () => { if (!q3) { q3 = true; requestAnimationFrame(() => { q3 = false; G3.draw(); }); } };
-$('#bGps').onclick = () => { if (!GPS.on) gpsStart(); else if (!GPS.follow && GPS.pos) { GPS.follow = true; $('#bGps').setAttribute('aria-pressed', 'true'); V.cx = GPS.pos.e; V.cy = GPS.pos.n; draw(); } else gpsStop(); };
+// The compass needs its own permission on iPhone and iPad, which can only be asked from a tap: the first one.
+if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) window.addEventListener('pointerdown', () => { DeviceOrientationEvent.requestPermission().then(s => s === 'granted' && compass()).catch(() => {}); }, { once: true, capture: true });
+else compass();
+$('#bGps').onclick = () => {
+  if (!GPS.on) gpsStart();
+  else if (!GPS.follow) { GPS.follow = true; gpsUi(); centreOnYou(); }
+  else { card('<b>Following you</b><p>Your position stays in the middle. Pan, zoom or turn the view to look around; this button brings you back.</p><div class="row"><button class="btn alt" id="gpsOff">Turn GPS off</button></div>'); $('#gpsOff').onclick = () => { gpsStop(); card(null); }; }
+};
 
 /* ---------- a tap: what is here ---------- */
 /** A tap on the ground (2D or 3D): add a measuring point, or say what is there. */
@@ -248,16 +262,16 @@ $('#bLabels').onclick = () => { showNames = !showNames; $('#bLabels').setAttribu
     if (!pts.has(e.pointerId)) return; const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
     if (pts.size === 1) {
       if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 6) tap.moved = true;
-      if (!tap || tap.moved) { V.cx -= (e.clientX - px) / V.s; V.cy += (e.clientY - py) / V.s; GPS.follow = false; $('#bGps').setAttribute('aria-pressed', GPS.on && GPS.follow); draw(); }
+      if (!tap || tap.moved) { V.cx -= (e.clientX - px) / V.s; V.cy += (e.clientY - py) / V.s; unfollow(); draw(); }
     } else if (pts.size === 2) {
       const [[ax, ay], [bx, by]] = [...pts.values()], mx = (ax + bx) / 2, my = (ay + by) / 2, d = Math.hypot(ax - bx, ay - by);
       if (pinch) { const e0 = E(pinch.mx), n0 = N(pinch.my); V.s = clamp(V.s * d / pinch.d, 0.01, 12); V.cx = e0 - (mx - W / 2) / V.s; V.cy = n0 + (my - H / 2) / V.s; draw(); }
-      pinch = { mx, my, d }; GPS.follow = false;
+      pinch = { mx, my, d }; unfollow();
     }
   });
   const up = e => { if (tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') tapAt(e.clientX, e.clientY); pts.delete(e.pointerId); if (pts.size < 2) pinch = null; tap = null; };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-  cv.addEventListener('wheel', e => { e.preventDefault(); const e0 = E(e.clientX), n0 = N(e.clientY); V.s = clamp(V.s * Math.exp(-e.deltaY * 0.0015), 0.01, 12); V.cx = e0 - (e.clientX - W / 2) / V.s; V.cy = n0 + (e.clientY - H / 2) / V.s; draw(); }, { passive: false });
+  cv.addEventListener('wheel', e => { e.preventDefault(); unfollow(); const e0 = E(e.clientX), n0 = N(e.clientY); V.s = clamp(V.s * Math.exp(-e.deltaY * 0.0015), 0.01, 12); V.cx = e0 - (e.clientX - W / 2) / V.s; V.cy = n0 + (e.clientY - H / 2) / V.s; draw(); }, { passive: false });
 }
 
 /* ---------- 3D ---------- */
@@ -416,6 +430,7 @@ const G3 = (() => {
     if (!gl && !init()) { card('<b>3D is not available</b><p>This browser has WebGL 2 turned off.</p>'); return false; }
     c.style.display = 'block'; $('#ov3').style.display = 'block'; resize();
     if (!meshes.length) await build();
+    if (GPS.follow && GPS.pos) { centre(GPS.pos.e, GPS.pos.n); cam.dist = Math.min(cam.dist, 1500); }
     draw(); return true;
   }
   function leave() { c.style.display = 'none'; $('#ov3').style.display = 'none'; }
@@ -426,6 +441,7 @@ const G3 = (() => {
     if (!pts.has(e.pointerId)) return; const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
     if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 6) tap.moved = true;
     if (pts.size === 1 && tap && !tap.moved) return;
+    unfollow();
     if (pts.size === 1) { cam.yaw -= (e.clientX - px) * 0.006; cam.pitch = clamp(cam.pitch + (e.clientY - py) * 0.005, 0.08, 1.5); draw(); }
     else if (pts.size === 2) {
       const [[ax, ay], [bx, by]] = [...pts.values()], mx = (ax + bx) / 2, my = (ay + by) / 2, d = Math.hypot(ax - bx, ay - by);
@@ -439,8 +455,10 @@ const G3 = (() => {
   });
   const up = e => { if (tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') { const g = pick(e.clientX, e.clientY); if (g) tapGround(g[0], g[1]); } pts.delete(e.pointerId); if (pts.size < 2) pinch = null; tap = null; };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
-  c.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clamp(cam.dist * Math.exp(e.deltaY * 0.0015), 30, 40000); draw(); }, { passive: false });
-  return { enter, leave, draw, pick, exag: v => { ex = v; meshes = []; } };
+  c.addEventListener('wheel', e => { e.preventDefault(); unfollow(); cam.dist = clamp(cam.dist * Math.exp(e.deltaY * 0.0015), 30, 40000); draw(); }, { passive: false });
+  /** The view turns around your position: the model's centre moves to it. */
+  function centre(e, n) { if (!meshes.length) return; const h = heightAt(e, n); cam.tx = e - o[0]; cam.tz = -(n - o[1]); if (h === h) cam.ty = (h - zMid) * ex; }
+  return { enter, leave, draw, pick, centre, exag: v => { ex = v; meshes = []; } };
 })();
 // The button names the view it switches to: 3D on the map, 2D in the model. Measuring carries over.
 const viewBtn = () => { $('#scale').hidden = mode3d; $('#b3d').textContent = mode3d ? '2D' : '3D'; $('#b3d').setAttribute('aria-label', mode3d ? 'Back to the map' : '3D model'); };
