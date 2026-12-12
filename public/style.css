@@ -374,3 +374,5 @@ button.fold:hover h2{color:var(--blueInk)}
 #lightSec .lightBtns button{justify-content:flex-start;text-align:left;height:auto;min-height:48px;padding:8px 16px}
 #lightSec .lightBtns button span{display:flex;flex-direction:column;line-height:1.25}
 #lightSec .lightBtns button small{font-weight:400;color:var(--mute);font-size:12px}
+#failBox .two-btn{display:flex;flex-direction:column;gap:8px}
+#failBox .two-btn button{width:100%}

@@ -179,20 +179,26 @@ function compass() { window.addEventListener('deviceorientation', e => { const h
 $('#bGps').onclick = () => { if (!GPS.on) gpsStart(); else if (!GPS.follow && GPS.pos) { GPS.follow = true; $('#bGps').setAttribute('aria-pressed', 'true'); V.cx = GPS.pos.e; V.cy = GPS.pos.n; draw(); } else gpsStop(); };
 
 /* ---------- a tap: what is here ---------- */
-async function tapAt(x, y) {
-  const e = E(x), n = N(y);
-  if (MEAS.on) { await loadHeights(); MEAS.pts.push([e, n]); measureUi(); draw(); return; }
-  const hit = (labels.drawn || []).find(p => p.geo && x >= p._box[0] && x <= p._box[2] && y >= p._box[1] && y <= p._box[3] + 8);
-  if (hit) return card(`<b>${esc(hit.t)}</b><p>${hit.kind === 'geodiversity site' ? 'Geodiversity site' : 'Geosite'}${hit.rel ? ` · ${esc(String(hit.rel).toLowerCase())} relevance` : ''}${hit.where ? ` · ${esc(hit.where)}` : ''}</p>${hit.link ? `<p><a href="${esc(hit.link)}" target="_blank" rel="noopener">Its record</a> (needs a connection)</p>` : ''}`);
+/** A tap on the ground (2D or 3D): add a measuring point, or say what is there. */
+async function tapGround(e, n) {
+  if (MEAS.on) { await loadHeights(); MEAS.pts.push([e, n]); measureUi(); redraw(); return; }
   await loadHeights();
   const h = heightAt(e, n), [lon, lat] = fromPT(e, n);
   const you = GPS.pos ? ` · ${km(Math.hypot(e - GPS.pos.e, n - GPS.pos.n))} from you` : '';
   card(`<b>${h === h ? `${h.toFixed(1)} m` : 'Outside the area'}</b><p>${lat.toFixed(5)}° N, ${Math.abs(lon).toFixed(5)}° W${you}</p>`);
 }
+const redraw = () => (mode3d ? G3.draw() : draw());
+async function tapAt(x, y) {
+  const e = E(x), n = N(y);
+  if (MEAS.on) return tapGround(e, n);
+  const hit = (labels.drawn || []).find(p => p.geo && x >= p._box[0] && x <= p._box[2] && y >= p._box[1] && y <= p._box[3] + 8);
+  if (hit) return card(`<b>${esc(hit.t)}</b><p>${hit.kind === 'geodiversity site' ? 'Geodiversity site' : 'Geosite'}${hit.rel ? ` · ${esc(String(hit.rel).toLowerCase())} relevance` : ''}${hit.where ? ` · ${esc(hit.where)}` : ''}</p>${hit.link ? `<p><a href="${esc(hit.link)}" target="_blank" rel="noopener">Its record</a> (needs a connection)</p>` : ''}`);
+  tapGround(e, n);
+}
 function card(html) { const c = $('#card'); if (!html) { c.hidden = true; return; } c.innerHTML = `<button class="x" aria-label="Close">×</button>${html}`; c.hidden = false; c.querySelector('.x').onclick = () => { c.hidden = true; if (MEAS.on) measureSet(false); }; }
 
 /* ---------- measuring ---------- */
-function measureSet(on) { MEAS.on = on; MEAS.pts = []; $('#bMeasure').setAttribute('aria-pressed', on); if (on) measureUi(); else card(null); draw(); }
+function measureSet(on) { MEAS.on = on; MEAS.pts = []; $('#bMeasure').setAttribute('aria-pressed', on); if (on) measureUi(); else card(null); redraw(); }
 function measureUi() {
   const p = MEAS.pts; let d = 0, up = 0, down = 0, prev = null;
   for (let i = 1; i < p.length; i++) {
@@ -201,8 +207,8 @@ function measureUi() {
   }
   card(p.length < 2 ? `<b>Measure</b><p>Tap points on the map${p.length ? ' — one more at least' : ''}.</p>`
     : `<b>${km(d)}</b><p>Climb ${Math.round(up)} m · descent ${Math.round(down)} m (along the ground, from the 1 m heights)</p><div class="row"><button class="btn alt" id="mUndo">Undo</button><button class="btn alt" id="mClear">Clear</button></div>`);
-  $('#mUndo') && ($('#mUndo').onclick = () => { MEAS.pts.pop(); measureUi(); draw(); });
-  $('#mClear') && ($('#mClear').onclick = () => { MEAS.pts = []; measureUi(); draw(); });
+  $('#mUndo') && ($('#mUndo').onclick = () => { MEAS.pts.pop(); measureUi(); redraw(); });
+  $('#mClear') && ($('#mClear').onclick = () => { MEAS.pts = []; measureUi(); redraw(); });
 }
 function measureDraw() {
   const p = MEAS.pts; if (!p.length) return;
@@ -234,7 +240,7 @@ $('#bLabels').onclick = () => { showNames = !showNames; $('#bLabels').setAttribu
 
 /* ---------- 3D ---------- */
 const G3 = (() => {
-  const c = $('#gl'); let gl = null, prog, meshes = [], cam = { yaw: 0, pitch: 0.75, dist: 3000, tx: 0, ty: 0, tz: 0 }, ex = 1, o = [0, 0], zMid = 0, U;
+  const c = $('#gl'); let gl = null, prog, meshes = [], last = null, cam = { yaw: 0, pitch: 0.75, dist: 3000, tx: 0, ty: 0, tz: 0 }, ex = 1, o = [0, 0], zMid = 0, U;
   const VS = `#version 300 es
   in vec3 p; in vec2 uv; uniform mat4 M; out vec2 v; out float fz;
   void main(){ v = uv; gl_Position = M * vec4(p, 1.0); fz = gl_Position.w; }`;
@@ -257,16 +263,23 @@ const G3 = (() => {
     const [x0, y0, x1, y1] = bbox; o = [(x0 + x1) / 2, (y0 + y1) / 2];
     let lo = Infinity, hi = -Infinity; for (const s of SQS) for (let i = 0; i < s.h.length; i += 97) { const v = s.h[i]; if (v === v) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
     zMid = (lo + hi) / 2;
+    const byKey = new Map(SQS.map(q => [`${q.left}_${q.top}`, q]));
     for (const s of SQS) {
-      const n = Math.floor((s.n - 1) / st) + 1, pos = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2), ok = new Uint8Array(n * n);
-      for (let r = 0; r < n; r++) for (let q = 0; q < n; q++) {
-        const gr = Math.min(s.n - 1, r * st), gc = Math.min(s.n - 1, q * st), h = s.h[gr * s.n + gc], i = r * n + q;
+      // Rows and columns every st metres, plus one more taken from the next square east / south, so neighbours join.
+      const east = byKey.get(`${s.left + 1000}_${s.top}`), south = byKey.get(`${s.left}_${s.top - 1000}`), se = byKey.get(`${s.left + 1000}_${s.top - 1000}`);
+      const ax = []; for (let g = 0; g < s.n; g += st) ax.push(g);
+      const cols = [...ax, ...(east ? [s.n] : [])], rows = [...ax, ...(south ? [s.n] : [])];
+      const hAt = (gr, gc) => { const q = gr >= s.n ? (gc >= s.n ? se : south) : gc >= s.n ? east : s; if (!q || !q.h) return NaN; return q.h[(gr % s.n) * s.n + (gc % s.n)]; };
+      const nc = cols.length, nr = rows.length, pos = new Float32Array(nc * nr * 3), uv = new Float32Array(nc * nr * 2), ok = new Uint8Array(nc * nr);
+      for (let r = 0; r < nr; r++) for (let q = 0; q < nc; q++) {
+        const gr = rows[r], gc = cols[q], h = hAt(gr, gc), i = r * nc + q;
         ok[i] = h === h ? 1 : 0;
         pos[i * 3] = s.left + gc + 0.5 - o[0]; pos[i * 3 + 1] = ((h === h ? h : lo) - zMid) * ex; pos[i * 3 + 2] = -(s.top - gr - 0.5 - o[1]);
-        uv[i * 2] = (gc + 0.5) / s.n; uv[i * 2 + 1] = (gr + 0.5) / s.n;
+        uv[i * 2] = Math.min(1, (gc + 0.5) / s.n); uv[i * 2 + 1] = Math.min(1, (gr + 0.5) / s.n);
       }
+      const n = nc;
       const idx = [];
-      for (let r = 0; r < n - 1; r++) for (let q = 0; q < n - 1; q++) { const i = r * n + q; if (ok[i] && ok[i + 1] && ok[i + n] && ok[i + n + 1]) idx.push(i, i + n, i + 1, i + 1, i + n, i + n + 1); }
+      for (let r = 0; r < nr - 1; r++) for (let q = 0; q < nc - 1; q++) { const i = r * n + q; if (ok[i] && ok[i + 1] && ok[i + n] && ok[i + n + 1]) idx.push(i, i + n, i + 1, i + 1, i + n, i + n + 1); }
       const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
       const buf = (data, loc, k) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); const L = gl.getAttribLocation(prog, loc); gl.enableVertexAttribArray(L); gl.vertexAttribPointer(L, k, gl.FLOAT, false, 0, 0); };
       buf(pos, 'p', 3); buf(uv, 'uv', 2);
@@ -290,6 +303,7 @@ const G3 = (() => {
     const upv = [rt[1] * fwd[2] - rt[2] * fwd[1], rt[2] * fwd[0] - rt[0] * fwd[2], rt[0] * fwd[1] - rt[1] * fwd[0]];
     const Vm = new Float32Array([rt[0], upv[0], -fwd[0], 0, rt[1], upv[1], -fwd[1], 0, rt[2], upv[2], -fwd[2], 0,
       -(rt[0] * eye[0] + rt[1] * eye[1] + rt[2] * eye[2]), -(upv[0] * eye[0] + upv[1] * eye[1] + upv[2] * eye[2]), fwd[0] * eye[0] + fwd[1] * eye[1] + fwd[2] * eye[2], 1]);
+    last = { eye, fwd, rt, upv, t, asp };
     return { M: mul(P, Vm), far };
   }
   function draw() {
@@ -297,6 +311,7 @@ const G3 = (() => {
     gl.viewport(0, 0, c.width, c.height); gl.clearColor(0.063, 0.075, 0.067, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
     gl.useProgram(prog); const { M, far } = matrix(); gl.uniformMatrix4fv(U.M, false, M); gl.uniform1f(U.far, far); gl.uniform4f(U.col, 0, 0, 0, 0);
     for (const m of meshes) { gl.bindVertexArray(m.vao); gl.bindTexture(gl.TEXTURE_2D, m.tex); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0); }
+    { const mm = measureMesh(); if (mm) solid(mm, 0.86, 0.76, 0.59); }
     // You: a blue post standing on the ground.
     if (GPS.pos) {
       const h = heightAt(GPS.pos.e, GPS.pos.n);
@@ -309,6 +324,49 @@ const G3 = (() => {
       }
     }
   }
+  /** The ground point under a screen point (E, N), by stepping along the view ray until it goes below the terrain. */
+  function pick(x, y) {
+    if (!last) return null;
+    const { eye, fwd, rt, upv, t, asp } = last, nx = (x / W) * 2 - 1, ny = 1 - (y / H) * 2;
+    const d = [0, 1, 2].map(k => fwd[k] + rt[k] * nx * asp / t + upv[k] * ny / t), l = Math.hypot(...d); d.forEach((v, k) => (d[k] = v / l));
+    const below = p => { const h = heightAt(p[0] + o[0], o[1] - p[2]); return h === h && p[1] <= (h - zMid) * ex; };
+    const stp = Math.max(0.5, cam.dist / 1500); let a = 0, prev = null;
+    for (let k = 0; k < 6000; k++, a += stp) {
+      const p = eye.map((v, i) => v + d[i] * a);
+      if (below(p)) {
+        let lo2 = Math.max(0, a - stp), hi2 = a;   // refine between the last point above and the first below
+        for (let j = 0; j < 20; j++) { const m = (lo2 + hi2) / 2; if (below(eye.map((v, i) => v + d[i] * m))) hi2 = m; else lo2 = m; }
+        const q = eye.map((v, i) => v + d[i] * hi2); return [q[0] + o[0], o[1] - q[2]];
+      }
+      prev = p;
+    }
+    return null;
+  }
+  /** A flat ribbon on the ground along the measured line, and a post at each point. */
+  function measureMesh() {
+    const p = MEAS.pts; if (!p.length) return null;
+    const lift = cam.dist / 500, w = cam.dist / 450, tri = [];
+    const at = (e, n) => { const h = heightAt(e, n); return [e - o[0], ((h === h ? h : zMid) - zMid) * ex + lift, -(n - o[1])]; };
+    for (let i = 1; i < p.length; i++) {
+      const [e0, n0] = p[i - 1], [e1, n1] = p[i], L = Math.hypot(e1 - e0, n1 - n0) || 1, k = Math.max(1, Math.ceil(L / Math.max(1, cam.dist / 300)));
+      const px = -(n1 - n0) / L * w / 2, py = (e1 - e0) / L * w / 2;
+      for (let j = 0; j < k; j++) {
+        const a = j / k, b = (j + 1) / k, A = [e0 + (e1 - e0) * a, n0 + (n1 - n0) * a], B = [e0 + (e1 - e0) * b, n0 + (n1 - n0) * b];
+        const A1 = at(A[0] + px, A[1] + py), A2 = at(A[0] - px, A[1] - py), B1 = at(B[0] + px, B[1] + py), B2 = at(B[0] - px, B[1] - py);
+        tri.push(...A1, ...A2, ...B1, ...B1, ...A2, ...B2);
+      }
+    }
+    for (const [e, n] of p) {
+      const [x, y, z] = at(e, n), L = cam.dist / 40, q = cam.dist / 300;
+      tri.push(x - q, y, z, x + q, y, z, x - q, y + L, z, x + q, y, z, x + q, y + L, z, x - q, y + L, z, x, y, z - q, x, y, z + q, x, y + L, z - q, x, y, z + q, x, y + L, z + q, x, y + L, z - q);
+    }
+    return new Float32Array(tri);
+  }
+  function solid(pts, r, g, b) {
+    const vao = gl.createVertexArray(); gl.bindVertexArray(vao); const bf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bf); gl.bufferData(gl.ARRAY_BUFFER, pts, gl.STREAM_DRAW);
+    const Lp = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(Lp); gl.vertexAttribPointer(Lp, 3, gl.FLOAT, false, 0, 0);
+    gl.uniform4f(U.col, r, g, b, 1); gl.drawArrays(gl.TRIANGLES, 0, pts.length / 3); gl.deleteBuffer(bf); gl.deleteVertexArray(vao);
+  }
   async function enter() {
     if (!gl && !init()) { card('<b>3D is not available</b><p>This browser has WebGL 2 turned off.</p>'); return false; }
     c.style.display = 'block'; resize();
@@ -317,10 +375,12 @@ const G3 = (() => {
   }
   function leave() { c.style.display = 'none'; }
   // Touch: one finger turns the view, two pinch (zoom) and move (pan).
-  const pts = new Map(); let pinch = null;
-  c.addEventListener('pointerdown', e => { c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); pinch = null; });
+  const pts = new Map(); let pinch = null, tap = null;
+  c.addEventListener('pointerdown', e => { c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); pinch = null; tap = pts.size === 1 ? { x: e.clientX, y: e.clientY, moved: false } : null; });
   c.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId)) return; const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 6) tap.moved = true;
+    if (pts.size === 1 && tap && !tap.moved) return;
     if (pts.size === 1) { cam.yaw -= (e.clientX - px) * 0.006; cam.pitch = clamp(cam.pitch + (e.clientY - py) * 0.005, 0.08, 1.5); draw(); }
     else if (pts.size === 2) {
       const [[ax, ay], [bx, by]] = [...pts.values()], mx = (ax + bx) / 2, my = (ay + by) / 2, d = Math.hypot(ax - bx, ay - by);
@@ -332,17 +392,18 @@ const G3 = (() => {
       pinch = { mx, my, d };
     }
   });
-  const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
+  const up = e => { if (tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') { const g = pick(e.clientX, e.clientY); if (g) tapGround(g[0], g[1]); } pts.delete(e.pointerId); if (pts.size < 2) pinch = null; tap = null; };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
   c.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clamp(cam.dist * Math.exp(e.deltaY * 0.0015), 30, 40000); draw(); }, { passive: false });
-  return { enter, leave, draw, exag: v => { ex = v; meshes = []; } };
+  return { enter, leave, draw, pick, exag: v => { ex = v; meshes = []; } };
 })();
+// The button names the view it switches to: 3D on the map, 2D in the model. Measuring carries over.
+const viewBtn = () => { $('#scale').hidden = mode3d; $('#b3d').textContent = mode3d ? '2D' : '3D'; $('#b3d').setAttribute('aria-label', mode3d ? 'Back to the map' : '3D model'); };
 $('#b3d').onclick = async () => {
-  if (MEAS.on) measureSet(false);
-  mode3d = !mode3d; $('#b3d').setAttribute('aria-pressed', mode3d); cv.style.display = mode3d ? 'none' : 'block';
-  if (mode3d) { if (!(await G3.enter())) { mode3d = false; cv.style.display = 'block'; $('#b3d').setAttribute('aria-pressed', false); } }
+  mode3d = !mode3d; cv.style.display = mode3d ? 'none' : 'block';
+  if (mode3d) { if (!(await G3.enter())) { mode3d = false; cv.style.display = 'block'; } }
   else { G3.leave(); draw(); }
-  $('#bMeasure').hidden = mode3d;
+  viewBtn();
 };
 
 /* ---------- offline: keep the package in this browser ---------- */

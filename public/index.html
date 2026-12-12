@@ -78,7 +78,14 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
 
     <div id="step3" hidden>
       <div class="dl" id="areaDl"><span id="areaDlText"></span><i class="bar"><b id="areaDlBar"></b></i></div>
-      <p class="hint">You can keep looking around while it loads. When it’s done, the <b>3D</b> tab opens.</p>
+      <p class="hint" id="dlHint">You can keep looking around while it loads. When it’s done, the <b>Scene</b> tab opens.</p>
+      <div id="failBox" hidden>
+        <p class="hint warn" id="failTxt"></p>
+        <div class="two-btn">
+          <button id="failRetry" class="wide alt"><i data-i="rotate-ccw" data-s="18"></i> <span>Try them again</span></button>
+          <button id="failSkip" class="wide"><i data-i="arrow-right" data-s="18"></i> <span>Continue without them</span></button>
+        </div>
+      </div>
     </div>
   </div>
 

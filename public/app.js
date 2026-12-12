@@ -1442,7 +1442,7 @@ function renameArea(a, li) {
 
 function areaSheetDone(u, ok) {
   const p = areaProg.get(u.area);
-  if (p) { p.done++; if (!ok) p.failed++; }
+  if (p) { p.done++; if (!ok) { p.failed++; p.lastErr = (fetchErr || '').replace(/^Could not download sheet \d+: /, '').replace(/:\s*\{.*$/, '').slice(0, 90); } }
   if (ok) {
     // Mark the sheet stored wherever it is shown, and refresh the map tiles over its square.
     if (AR.data) for (const c of AR.data.cells) for (const x of c.units) if (unitKey(x) === unitKey(u)) x.stored = true;
@@ -1451,7 +1451,7 @@ function areaSheetDone(u, ok) {
     if (u.cell) { const b = boxOf(ringToMerc(u.cell.ring)); markStale(b[0], b[1], b[2], b[3]); }
   }
   if (p && p.done >= p.total) {
-    setTimeout(refreshAreas, 300);
+    setTimeout(refreshAreas, 300); ui();
     // Everything is in: the natural next step is looking at it.
     if (!p.failed && AR.id === u.area) { AR.making = false; showTab('look'); if (!S.d3) $('#d3').click(); }
   }
@@ -1702,7 +1702,8 @@ function areaUi() {
 
   // New area / Change squares: three steps, only the current one shown.
   const prog = AR.id && areaProg.get(AR.id), loadingThis = !!(prog && prog.done < prog.total);
-  const step = !AR.pin ? 1 : loadingThis ? 3 : 2;
+  const failedDone = !!(prog && prog.done >= prog.total && prog.failed && !prog.skipped);   // finished, some sheets failed: retry or go on
+  const step = !AR.pin ? 1 : loadingThis || failedDone ? 3 : 2;
   $('#newSec').hidden = !AR.making; $('#newBtn').hidden = AR.making; $('#newBtn').disabled = !can;
   const savedOne = AR.id && areas.find(a => a.id === AR.id);
   $('#newTitle').textContent = AR.title || 'New area';
@@ -1742,7 +1743,9 @@ function areaUi() {
     $('#areaLoad').disabled = !(canLoad || changed) || AR.checking;
     lbl($('#areaLoad'), canLoad ? (sm.stored ? 'Load the rest' : 'Load this area') : changed ? 'Save the squares' : sm && sm.withData ? 'Already loaded' : 'Load this area');
   }
-  if (step === 3) { $('#areaDlText').textContent = `Downloading ${prog.done + 1} of ${prog.total} sheets${prog.failed ? ` · ${prog.failed} failed` : ''}. About ${Math.round(5 + (AR.data?.mbPerSheet || 10) / 2)} s each.`; $('#areaDlBar').style.width = (prog.done / prog.total * 100) + '%'; }
+  $('#failBox').hidden = !failedDone; $('#areaDl').hidden = failedDone; $('#dlHint').hidden = failedDone;
+  if (failedDone) $('#failTxt').innerHTML = `<b>${prog.failed} of ${prog.total} sheet${prog.total === 1 ? '' : 's'} could not be downloaded.</b> DGT lists them, but its file server did not hand them over${prog.lastErr ? ` (${esc(prog.lastErr)})` : ''}. Usually those files are missing on DGT’s side; sometimes it passes. The rest of the area is ready.`;
+  if (step === 3 && !failedDone) { $('#areaDlText').textContent = `Downloading ${prog.done + 1} of ${prog.total} sheets${prog.failed ? ` · ${prog.failed} failed` : ''}. About ${Math.round(5 + (AR.data?.mbPerSheet || 10) / 2)} s each.`; $('#areaDlBar').style.width = (prog.done / prog.total * 100) + '%'; }
 
   // Saved areas
   $('#pinShow').checked = S.pin; $('#grid').checked = S.grid;
@@ -1990,6 +1993,7 @@ function nextUi() {
   if (noteMsg) { t = esc(noteMsg); cls = 'warn'; }
   else if (AR.drawing) t = 'Drawing: click points around the area, then <b>Finish</b> (or click the first point).';
   else if (AR.making && !AR.pin) t = 'New area, step 1: draw a shape (or click once for one square).';
+  else if (AR.making && AR.id && (p => p && p.done >= p.total && p.failed && !p.skipped)(areaProg.get(AR.id))) { const p = areaProg.get(AR.id); t = `Loading finished, but ${p.failed} sheet${p.failed === 1 ? '' : 's'} failed. Try them again, or continue without them.`; cls = 'warn'; }
   else if (AR.making && AR.pin && !(AR.id && areaProg.get(AR.id)?.done < areaProg.get(AR.id)?.total)) {
     const sm = areaSummary(), btn = $('#areaLoad');
     t = !sm ? 'Step 2: checking what DGT has here…'
@@ -2395,6 +2399,9 @@ $('#next').onclick = e => {
 $('#ringMore').onclick = () => growSquares(1);
 $('#ringLess').onclick = () => growSquares(-1);
 $('#areaLoad').onclick = () => { AR.editing = false; loadArea(); };
+// Loading ended with failed sheets: try those again (only what is not stored is asked for), or go on without them.
+$('#failRetry').onclick = () => { areaProg.delete(AR.id); loadArea(); };
+$('#failSkip').onclick = () => { const p = areaProg.get(AR.id); if (p) p.skipped = true; AR.making = false; showTab('look'); if (!S.d3 && can3D()) $('#d3').click(); ui(); };
 /* Drawing a shape and editing squares */
 function startDrawing() {
   if (AR.drawing) { AR.drawing = null; ui(); draw(); return; }      // second press cancels

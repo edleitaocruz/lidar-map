@@ -115,6 +115,9 @@ async function publish() {
   }
   await fs.writeFile(saved, site.id);
   const dir = fieldDir(), files = {}, byHash = new Map();
+  // Always the current viewer, so a fix reaches the iPad with the next publish (no need to remake the packages).
+  await fs.mkdir(dir, { recursive: true });
+  for (const f of await fs.readdir(path.join(ROOT, 'public', 'field'))) await fs.copyFile(path.join(ROOT, 'public', 'field', f), path.join(dir, f));
   for (const f of await walk(dir)) {
     const rel = '/' + path.relative(dir, f).split(path.sep).join('/'), sha = crypto.createHash('sha1').update(await fs.readFile(f)).digest('hex');
     files[rel] = sha; byHash.set(sha, f);

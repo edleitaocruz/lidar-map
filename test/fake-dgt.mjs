@@ -129,6 +129,8 @@ export function start() {
     }
     if (url.pathname.startsWith('/signed/')) {
       const [, , coll, id] = url.pathname.split('/'), m = /-(\d{3})(\d{3})-/.exec(id);
+      // FAKE_MISSING=x1,x2: sheets whose easting index is listed exist in the catalogue but not on the file server (as seen at DGT).
+      if ((process.env.FAKE_MISSING || '').split(',').includes(m[1])) return send(404, 'not found');
       stats.downloads++;
       return send(200, makeSheet(coll, +m[1], +m[2]), { 'Content-Type': 'image/tiff' });
     }
