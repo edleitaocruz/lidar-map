@@ -210,13 +210,25 @@ function card(html) { const c = $('#card'); if (!html) { c.hidden = true; return
 /* ---------- measuring ---------- */
 function measureSet(on) { MEAS.on = on; MEAS.pts = []; $('#bMeasure').setAttribute('aria-pressed', on); if (on) measureUi(); else card(null); redraw(); }
 function measureUi() {
-  const p = MEAS.pts; let d = 0, up = 0, down = 0, prev = null;
+  // Along the line, every 2 m: the flat (map) length, the length over the ground (with its ups and downs), climb and descent.
+  const p = MEAS.pts; let flat = 0, walk = 0, up = 0, down = 0, prev = null;
   for (let i = 1; i < p.length; i++) {
-    const [e0, n0] = p[i - 1], [e1, n1] = p[i], L = Math.hypot(e1 - e0, n1 - n0); d += L;
-    for (let k = 0; k <= Math.ceil(L); k++) { const t = L ? k / Math.ceil(L) : 0, h = heightAt(e0 + (e1 - e0) * t, n0 + (n1 - n0) * t); if (h === h) { if (prev !== null) { if (h > prev) up += h - prev; else down += prev - h; } prev = h; } }
+    const [e0, n0] = p[i - 1], [e1, n1] = p[i], L = Math.hypot(e1 - e0, n1 - n0), k = Math.max(1, Math.ceil(L / 2)), dl = L / k;
+    flat += L;
+    for (let j = 0; j <= k; j++) {
+      const h = heightAt(e0 + (e1 - e0) * j / k, n0 + (n1 - n0) * j / k);
+      if (j && h === h && prev !== null) { const dh = h - prev; walk += Math.hypot(dl, dh); if (dh > 0) up += dh; else down -= dh; }
+      else if (j) walk += dl;
+      if (h === h) prev = h;
+    }
   }
-  card(p.length < 2 ? `<b>Measure</b><p>Tap points on the map${p.length ? ' — one more at least' : ''}.</p>`
-    : `<b>${km(d)}</b><p>Climb ${Math.round(up)} m · descent ${Math.round(down)} m (along the ground, from the 1 m heights)</p><div class="row"><button class="btn alt" id="mUndo">Undo</button><button class="btn alt" id="mClear">Clear</button></div>`);
+  const direct = p.length > 2 ? Math.hypot(p[p.length - 1][0] - p[0][0], p[p.length - 1][1] - p[0][1]) : null;
+  const extra = flat ? Math.round((walk / flat - 1) * 100) : 0;
+  card(p.length < 2 ? `<b>Measure</b><p>Tap points ${mode3d ? 'on the model' : 'on the map'}${p.length ? ' — one more at least' : ''}.</p>`
+    : `<b>${km(walk)} walked</b><p>Over the ground, with its ups and downs${extra >= 1 ? ` (${extra}% more than on the map)` : ''}.</p>
+       <p>Straight line on the map: <b style="display:inline;font-size:inherit">${km(flat)}</b>${direct != null ? ` · start to end: ${km(direct)}` : ''}</p>
+       <p>Climb ${Math.round(up)} m · descent ${Math.round(down)} m</p>
+       <div class="row"><button class="btn alt" id="mUndo">Undo</button><button class="btn alt" id="mClear">Clear</button></div>`);
   $('#mUndo') && ($('#mUndo').onclick = () => { MEAS.pts.pop(); measureUi(); redraw(); });
   $('#mClear') && ($('#mClear').onclick = () => { MEAS.pts = []; measureUi(); redraw(); });
 }

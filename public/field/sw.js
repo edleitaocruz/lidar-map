@@ -1,5 +1,5 @@
 // LiDAR field: the viewer works offline, and kept areas (caches named pk-<area>) are served from this device.
-const SHELL = 'shell-v3', FILES = ['./', 'index.html', 'field.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png'];
+const SHELL = 'shell-v4', FILES = ['./', 'index.html', 'field.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('shell-') && k !== SHELL).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
