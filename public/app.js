@@ -1338,7 +1338,9 @@ function fetchArea(extra = null) {
       if (seq !== AR.seq) return;
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       AR.data = { ...j, src };
-      if (AR.mode === 'cells') AR.ids = j.ids;
+      // Areas saved as a pin and rings become plain squares, so they grow, trim and edit like any other.
+      if (AR.mode === 'rings') AR.mode = 'cells';
+      AR.ids = j.ids;
       if (AR.autoLoad) { AR.autoLoad = false; setTimeout(loadArea, 0); }
       // Fetch the area's place names now, so they are ready when you look.
       const b = boxOf(j.cells.flatMap(c => ringToMerc(c.ring))); labelItems(b[0], b[1], b[2], b[3], 14);
@@ -1356,14 +1358,37 @@ function areaSummary() {
   return { cells, empty, withData, sheets: sheets.length, todo, busy, stored: sheets.length - todo.length - busy, mb: Math.round(todo.length * d.mbPerSheet) };
 }
 
-function placePin(lon, lat) {
-  AR.pin = { lon, lat }; AR.rings = 0; AR.data = null; AR.id = null; AR.name = ''; AR.pinning = false; AR.mode = 'rings'; AR.ids = []; AR.editing = false; AR.shape = null; AR.custom = false;
-  cvOver.classList.remove('pin');
-  const pin = AR.pin; pinName().then(n => { if (AR.pin === pin && !AR.name) { AR.name = n; draw(); } });
-  fetchArea(); draw();
+/** A thin shape around a point or along a line, so one or two clicks choose the squares under them. */
+function thinPoly(pts) {
+  const e = 2;   // metres (Mercator), far smaller than a square
+  if (pts.length === 1) { const [x, y] = pts[0]; return [[x - e, y - e], [x + e, y - e], [x, y + e]]; }
+  const [[x0, y0], [x1, y1]] = pts, l = Math.hypot(x1 - x0, y1 - y0) || 1, nx = -(y1 - y0) / l * e, ny = (x1 - x0) / l * e;
+  return [[x0, y0], [x1, y1], [x1 + nx, y1 + ny], [x0 + nx, y0 + ny]];
 }
-function setPinning(on) {
-  AR.pinning = on; cvOver.classList.toggle('pin', on); ui();
+/** Step 2 from a shape (or one or two points), in Mercator: the squares it touches, then grow, trim or click squares. */
+function areaFromShape(pts) {
+  const poly = pts.length >= 3 ? pts : thinPoly(pts), ll = poly.map(([x, y]) => [+xToLon(x).toFixed(6), +yToLat(y).toFixed(6)]);
+  // The pin goes to the middle of the shape (for its name, and in 3D).
+  const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+  AR.pin = { lon: xToLon(cx), lat: yToLat(cy) }; AR.mode = 'cells'; AR.ids = []; AR.data = null; AR.id = null; AR.name = ''; AR.rings = 0;
+  AR.shape = pts.length >= 3 ? pts : null; AR.custom = false; AR.editing = true; AR.drawing = null;
+  const pin = AR.pin; pinName().then(n => { if (AR.pin === pin && !AR.name) { AR.name = n; draw(); } });
+  fetchArea({ poly: ll }); ui(); draw();
+}
+const placePin = (lon, lat) => areaFromShape([[lonToX(lon), latToY(lat)]]);
+/** Grow (+1) or trim (−1) the chosen squares by one layer all round, diagonals included (so corners stay square).
+ *  Trimming never empties the area: the last square standing is the one nearest the middle. */
+function growSquares(k) {
+  const have = new Set(AR.ids), out = new Set(), nb = id => { const [i, j] = id.split('_').map(Number), o = []; for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) if (di || dj) o.push(`${i + di}_${j + dj}`); return o; };
+  if (k > 0) { for (const id of have) { out.add(id); for (const n of nb(id)) out.add(n); } }
+  else {
+    for (const id of have) if (nb(id).every(n => have.has(n))) out.add(id);
+    if (!out.size) {
+      const c = [...have].map(id => id.split('_').map(Number)), mx = c.reduce((a, p) => a + p[0], 0) / c.length, my = c.reduce((a, p) => a + p[1], 0) / c.length;
+      const best = c.sort((p, q) => Math.hypot(p[0] - mx, p[1] - my) - Math.hypot(q[0] - mx, q[1] - my))[0]; out.add(best.join('_'));
+    }
+  }
+  AR.ids = [...out]; AR.mode = 'cells'; fetchArea();
 }
 async function pinName() {
   try { const n = placeName(await geoFetch(`${CFG.geocoder}/reverse?format=jsonv2&lat=${AR.pin.lat}&lon=${AR.pin.lon}&zoom=14&accept-language=${encodeURIComponent(navigator.language || 'en')}`)); if (n) return n; } catch {}
@@ -1373,7 +1398,7 @@ async function pinName() {
 async function loadArea() {
   const sm = areaSummary(); if (!sm || !AR.pin) return;
   const d = AR.data, id = AR.id || (AR.id = 'a' + Date.now().toString(36));
-  AR.editing = false; AR.pinning = false;
+  AR.editing = false;
   if (!AR.name) { $('#areaLoad').disabled = true; lbl($('#areaLoad'), 'Naming the area…'); AR.name = await pinName(); }
   // Nearest the pin first.
   const units = [...d.cells].sort((x, y) => (x.di ** 2 + x.dj ** 2) - (y.di ** 2 + y.dj ** 2))
@@ -1484,7 +1509,7 @@ function openArea(a) {
   const b = boxOf(a.cells.flatMap(c => ringToMerc(c.ring)).concat([[lonToX(a.lon), latToY(a.lat)]]));
   V.mx = (b[0] + b[2]) / 2; V.my = (b[1] + b[3]) / 2;
   V.z = clamp(Math.log2(WORLD / (256 * Math.max((b[2] - b[0]) / W, (b[3] - b[1]) / H) * 1.25)), 3, 18);
-  AR.pin = { lon: a.lon, lat: a.lat }; AR.rings = a.rings; AR.id = a.id; AR.name = a.name; AR.data = null; AR.pinning = false;
+  AR.pin = { lon: a.lon, lat: a.lat }; AR.rings = a.rings; AR.id = a.id; AR.name = a.name; AR.data = null;
   AR.mode = a.ids && a.ids.length ? 'cells' : 'rings'; AR.ids = a.ids || []; AR.editing = false; AR.custom = !!a.custom; AR.trees = !!a.trees; AR.making = false; AR.drawing = null;
   AR.shape = a.shape && a.shape.length >= 3 ? a.shape.map(([lo, la]) => [lonToX(lo), latToY(la)]) : null;
   setTitle(a.name); titleLock = { mx: V.mx, my: V.my, z: V.z };
@@ -1672,7 +1697,7 @@ function areaUi() {
     : !detail.ready ? (detail.message || 'The detailed data is not available right now.')
     : !detail.areas ? `${detail.name} is shown directly, at ${detail.resolution}: nothing to download here. 50 cm areas exist only where the DGT LiDAR covers (mainland Portugal).` : '';
   cvOver.classList.toggle('draw', !!AR.drawing); cvOver.classList.toggle('edit', AR.editing);
-  $('#drawing').hidden = !AR.drawing; $('#pinning').hidden = !AR.pinning; $('#editing').hidden = !AR.editing;
+  $('#drawing').hidden = !AR.drawing;
   if (AR.drawing) { const n = AR.drawing.pts.length; $('#drawTxt').textContent = n < 3 ? `Click points around the area (${n} so far)` : `${n} points · click the first point, double-click or press Enter to finish`; $('#drawDone').disabled = n < 3; $('#drawUndo').disabled = !n; }
 
   // New area / Change squares: three steps, only the current one shown.
@@ -1683,22 +1708,16 @@ function areaUi() {
   $('#newTitle').textContent = AR.title || 'New area';
   ['st1', 'st2', 'st3'].forEach((id, i) => { const el = $('#' + id); el.className = i + 1 < step ? 'done' : i + 1 === step ? 'now' : ''; el.toggleAttribute('aria-current', i + 1 === step); });
   $('#step1').hidden = step !== 1; $('#step2').hidden = step !== 2; $('#step3').hidden = step !== 3;
-  $('#pinBtn').setAttribute('aria-pressed', AR.pinning); lbl($('#pinBtn'), AR.pinning ? 'Tap the map… (cancel)' : 'Drop a pin');
-  $('#drawBtn').setAttribute('aria-pressed', !!AR.drawing); lbl($('#drawBtn'), AR.drawing ? 'Drawing… (cancel)' : 'Draw a shape'); $('#pinBtn').disabled = $('#drawBtn').disabled = !can;
+  $('#drawBtn').setAttribute('aria-pressed', !!AR.drawing); lbl($('#drawBtn'), AR.drawing ? 'Drawing… (cancel)' : 'Draw a shape'); $('#drawBtn').disabled = !can;
   // Step 1 shows what is happening now: drawing (where New area starts), placing the pin, or the choice between them.
-  $('#drawNow').hidden = !AR.drawing; $('#pinNow').hidden = !AR.pinning || !!AR.drawing; $('#howChoose').hidden = !!AR.drawing || AR.pinning;
-  if (AR.drawing) { const n = AR.drawing.pts.length; $('#s1Finish').disabled = n < 3; lbl($('#s1Finish'), n < 3 ? `Finish (${n}/3)` : 'Finish'); $('#s1Undo').disabled = !n; }
+  $('#drawNow').hidden = !AR.drawing; $('#howChoose').hidden = !!AR.drawing;
+  if (AR.drawing) { const n = AR.drawing.pts.length; $('#s1Finish').disabled = !n; lbl($('#s1Finish'), n === 1 ? 'Use this square' : 'Finish'); $('#s1Undo').disabled = !n; }
   $('#treesOn').checked = AR.trees;
   if (step === 2) {
-    const sm = areaSummary(), k = AR.rings, side = 2 * k + 1, cellsMode = AR.mode === 'cells';
-    $('#ringsRow').hidden = cellsMode; $('#shapeRow').hidden = !cellsMode;
-    if (cellsMode) { $('#shapeTxt').textContent = sm ? `${sm.cells} square${sm.cells === 1 ? '' : 's'}` : 'Checking…'; $('#shapeSub').textContent = AR.shape ? 'from your shape' : 'chosen squares'; }
-    $('#editBtn').setAttribute('aria-pressed', AR.editing); lbl($('#editBtn'), AR.editing ? 'Done editing' : 'Edit squares');
-    $('#areaMove').hidden = cellsMode; $('#redrawBtn').hidden = !cellsMode;
-    $('#areaMove').setAttribute('aria-pressed', AR.pinning); lbl($('#areaMove'), AR.pinning ? 'Tap the map…' : 'Move pin');
-    $('#ringLess').disabled = k <= 0; $('#ringMore').disabled = k >= (AR.data?.maxRings ?? 8);
-    $('#ringTxt').textContent = sm ? `${sm.cells} square${sm.cells > 1 ? 's' : ''}` : k ? 'Checking…' : '1 square';
-    $('#ringSub').textContent = k ? `about ${side} km across · ring ${k}` : '1 × 1 km · press + to grow';
+    const sm = areaSummary(), n = sm ? sm.cells : AR.ids.length;
+    $('#ringLess').disabled = AR.checking || n <= 1; $('#ringMore').disabled = AR.checking || n >= (AR.data?.maxCells ?? 400);
+    $('#ringTxt').textContent = sm ? `${n} square${n === 1 ? '' : 's'}` : 'Checking…';
+    $('#ringSub').textContent = AR.shape ? 'from your shape' : n === 1 ? '1 × 1 km' : 'chosen squares';
     let cost = '', canLoad = false;
     if (AR.err) cost = `<span class="warn">${esc(AR.err)}</span>`;
     else if (!sm) cost = 'Checking what DGT has here…';
@@ -1927,7 +1946,6 @@ function goTo(r) {
   showTab('area');
   // A new place starts clean: no pin and no squares until you drop one.
   if (AR.pin) { AR.pin = null; AR.data = null; AR.id = null; AR.name = ''; AR.seq++; invalidateBoxes(); }
-  AR.pinning = false; cvOver.classList.remove('pin');
   if (r.coord) {
     // Coordinates: zoom close, mark the spot, and let the title follow the place name there.
     V.z = Math.max(V.z, 16); marker = { mx: V.mx, my: V.my }; titleLock = null;
@@ -1971,13 +1989,11 @@ function nextUi() {
   let t, cls = '';
   if (noteMsg) { t = esc(noteMsg); cls = 'warn'; }
   else if (AR.drawing) t = 'Drawing: click points around the area, then <b>Finish</b> (or click the first point).';
-  else if (AR.pinning) t = 'Tap the map where the middle of the area should be.';
-  else if (AR.editing) t = 'Tap squares on the map to add or remove them, then <b>Done</b>.';
-  else if (AR.making && !AR.pin) t = 'New area, step 1: drop a pin or draw a shape.';
+  else if (AR.making && !AR.pin) t = 'New area, step 1: draw a shape (or click once for one square).';
   else if (AR.making && AR.pin && !(AR.id && areaProg.get(AR.id)?.done < areaProg.get(AR.id)?.total)) {
     const sm = areaSummary(), btn = $('#areaLoad');
     t = !sm ? 'Step 2: checking what DGT has here…'
-      : btn.disabled && sm.withData && !sm.busy ? `Step 2: these ${sm.cells} square${sm.cells === 1 ? ' is' : 's are'} already loaded. Add squares (+, Edit squares${AR.trees ? '' : ', or Include trees'}) to load more, or <b>Cancel</b>.`
+      : btn.disabled && sm.withData && !sm.busy ? `Step 2: these ${sm.cells} square${sm.cells === 1 ? ' is' : 's are'} already loaded. Add squares (+, or click squares${AR.trees ? '' : ', or Include trees'}) to load more, or <b>Cancel</b>.`
       : btn.disabled && !sm.withData ? 'Step 2: DGT has no 50 cm data in these squares. Move the pin or choose other squares.'
       : `Step 2: ${sm.cells} square${sm.cells === 1 ? '' : 's'}${sm.todo.length ? `, about ${mbText(sm.mb)} to download` : ''}. Adjust, then press <b>${esc(btn.textContent.trim())}</b>.`;
   }
@@ -2353,22 +2369,18 @@ function clearPin() { AR.shape = null; AR.editing = false; AR.mode = 'rings'; AR
 function newArea() {
   if (!AR.making || AR.id) clearPin();
   // Drawing the shape starts at once; "Drop a pin" in the same step still switches to rings.
-  AR.making = true; AR.title = 'New area'; AR.pinning = false; AR.drawing = { pts: [], hover: null }; AR.editing = false; AR.trees = saved('lidar-trees') === '1'; menuOpen = null;
+  AR.making = true; AR.title = 'New area'; AR.drawing = { pts: [], hover: null }; AR.editing = false; AR.trees = saved('lidar-trees') === '1'; menuOpen = null;
   showTab('area'); setTray(true); if (S.d3) { S.d3 = false; } ui(); draw();
 }
 function closeNew() {
-  AR.making = false; AR.drawing = null; AR.editing = false; setPinning(false);
+  AR.making = false; AR.drawing = null; AR.editing = false;
   const p = AR.id && areaProg.get(AR.id);
   if (!(p && p.done < p.total)) { const a = AR.id && areas.find(x => x.id === AR.id); clearPin(); if (a) openArea(a); }
   ui(); draw();
 }
 $('#newBtn').onclick = newArea;
 $('#newCancel').onclick = closeNew;
-$('#pinBtn').onclick = () => { if (AR.drawing) AR.drawing = null; setPinning(!AR.pinning); draw(); };
-$('#pinCancel').onclick = () => setPinning(false);
-$('#areaMove').onclick = () => setPinning(!AR.pinning);
 $('#treesOn').onchange = e => { AR.trees = e.target.checked; try { localStorage.setItem('lidar-trees', AR.trees ? '1' : '0'); } catch {} ui(); draw(); };
-$('#editDone').onclick = () => { AR.editing = false; ui(); draw(); };
 $('#addTrees').onclick = () => { const a = areaHere(); if (a) { showTab('area'); addTrees(a); } };
 $('#next').onclick = e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
@@ -2380,40 +2392,26 @@ $('#next').onclick = e => {
   else if (k === '2d') $('#d2').click();
   else if (k === 'ortho') { G3.setOrtho(!G3.ortho()); ui(); }
 };
-$('#ringMore').onclick = () => { AR.rings = Math.min(AR.data?.maxRings ?? 8, AR.rings + 1); fetchArea(); };
-$('#ringLess').onclick = () => { AR.rings = Math.max(0, AR.rings - 1); fetchArea(); };
+$('#ringMore').onclick = () => growSquares(1);
+$('#ringLess').onclick = () => growSquares(-1);
 $('#areaLoad').onclick = () => { AR.editing = false; loadArea(); };
 /* Drawing a shape and editing squares */
 function startDrawing() {
   if (AR.drawing) { AR.drawing = null; ui(); draw(); return; }      // second press cancels
   if (S.d3) { S.d3 = false; ui(); }
-  showTab('area'); setTray(true); setPinning(false); if (!AR.making) { AR.making = true; AR.title = 'New area'; }
+  showTab('area'); setTray(true); if (!AR.making) { AR.making = true; AR.title = 'New area'; }
   AR.editing = false; AR.drawing = { pts: [], hover: null }; ui(); draw();
 }
 function finishDrawing() {
-  const d = AR.drawing; if (!d || d.pts.length < 3) return;
-  AR.drawing = null;
-  const ll = d.pts.map(([x, y]) => [+xToLon(x).toFixed(6), +yToLat(y).toFixed(6)]);
-  // The pin goes to the middle of the shape (for its name, and in 3D).
-  const cx = d.pts.reduce((a, p) => a + p[0], 0) / d.pts.length, cy = d.pts.reduce((a, p) => a + p[1], 0) / d.pts.length;
-  AR.pin = { lon: xToLon(cx), lat: yToLat(cy) }; AR.mode = 'cells'; AR.ids = []; AR.data = null; AR.id = null; AR.name = ''; AR.rings = 0; AR.shape = d.pts; AR.custom = false;
-  const pin = AR.pin; pinName().then(n => { if (AR.pin === pin && !AR.name) { AR.name = n; draw(); } });
-  fetchArea({ poly: ll }); ui(); draw();
+  const d = AR.drawing; if (!d || !d.pts.length) return;
+  areaFromShape(d.pts);
 }
 $('#drawBtn').onclick = $('#redrawBtn').onclick = startDrawing;
 $('#s1Finish').onclick = finishDrawing;
 $('#s1Undo').onclick = () => { if (AR.drawing) { AR.drawing.pts.pop(); ui(); draw(); } };
-$('#s1Pin').onclick = () => { AR.drawing = null; setPinning(true); ui(); draw(); };
-$('#s1Draw').onclick = () => { setPinning(false); startDrawing(); };
 $('#drawCancel').onclick = () => { AR.drawing = null; ui(); draw(); };
 $('#drawUndo').onclick = () => { if (AR.drawing) { AR.drawing.pts.pop(); ui(); draw(); } };
 $('#drawDone').onclick = finishDrawing;
-$('#editBtn').onclick = () => {
-  AR.editing = !AR.editing;
-  // Editing turns a ring area into chosen squares.
-  if (AR.editing && AR.mode === 'rings' && AR.data) { AR.mode = 'cells'; AR.ids = AR.data.ids || []; }
-  ui(); draw();
-};
 $('#areaList').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.cancel) { $('#areaList .confirm')?.remove(); return ui(); }
@@ -2464,7 +2462,7 @@ $('#areaList').onclick = async e => {
   }
   if (!d.drop) dropAsk = null;
   if (d.ren) { menuOpen = null; ui(); return renameArea(a, [...$('#areaList').children].find(li => li.querySelector(`[data-go="${CSS.escape(a.id)}"]`))); }
-  if (d.edit) { menuOpen = null; setAreasMenu(false); if (S.d3) S.d3 = false; openArea(a); AR.making = true; AR.title = `Change “${a.name}”`; showTab('area'); return ui(); }
+  if (d.edit) { menuOpen = null; setAreasMenu(false); if (S.d3) S.d3 = false; openArea(a); AR.making = true; AR.editing = true; AR.title = `Change “${a.name}”`; showTab('area'); return ui(); }
   if (d.trees) { menuOpen = null; setAreasMenu(false); showTab('area'); return addTrees(a); }
   if (d.drop) {
     if (dropAsk !== a.id) { dropAsk = a.id; return ui(); }
@@ -2526,11 +2524,9 @@ $('#resetLook').onclick = () => {
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
   if (e.key === 'Escape' && MEAS.on) { measureSet(false); return; }
-  if (e.key === 'Escape' && AR.pinning) { setPinning(false); return; }
   if (AR.drawing && e.key === 'Escape') { AR.drawing = null; ui(); draw(); return; }
   if (AR.drawing && e.key === 'Enter') { finishDrawing(); return; }
   if (AR.drawing && e.key === 'Backspace') { e.preventDefault(); AR.drawing.pts.pop(); ui(); draw(); return; }
-  if (AR.editing && e.key === 'Escape') { AR.editing = false; ui(); draw(); return; }
   if (e.key === 'Escape' && !$('#settings').hidden) { setSettings(false); return; }
   if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) { toggleFs(); return; }
   if (e.key === '[') { setTray($('.app').classList.contains('collapsed')); return; }
@@ -2593,8 +2589,7 @@ cvOver.addEventListener('pointermove', e => {
   readout(e.offsetX, e.offsetY);
 });
 const up2 = e => {
-  if (AR.pinning && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') { const [mx, my] = toWld(tap.x, tap.y); placePin(xToLon(mx), yToLat(my)); }
-  else if (AR.drawing && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') {
+  if (AR.drawing && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') {
     const d = AR.drawing, [mx, my] = toWld(tap.x, tap.y), first = d.pts[0] && toScr(d.pts[0][0], d.pts[0][1]), last = d.pts.length && toScr(...d.pts[d.pts.length - 1]);
     if (first && d.pts.length >= 3 && Math.hypot(first[0] - tap.x, first[1] - tap.y) < 14) finishDrawing();       // closed on the first point
     else if (!last || Math.hypot(last[0] - tap.x, last[1] - tap.y) > 5) { d.pts.push([mx, my]); ui(); draw(); }
@@ -2612,7 +2607,7 @@ cvOver.addEventListener('pointerup', up2); cvOver.addEventListener('pointercance
 cvOver.addEventListener('wheel', e => { e.preventDefault(); settle(); setZoom(V.z - e.deltaY * 0.002, e.offsetX, e.offsetY); }, { passive: false });
 cvOver.addEventListener('dblclick', e => {
   if (AR.drawing) { if (AR.drawing.pts.length >= 3) finishDrawing(); return; }
-  if (!AR.pinning && !AR.editing) setZoom(V.z + 1, e.offsetX, e.offsetY);
+  if (!AR.editing) setZoom(V.z + 1, e.offsetX, e.offsetY);
 });
 
 function readout(px, py) {

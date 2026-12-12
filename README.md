@@ -16,12 +16,14 @@ and what you can do next, with links that do it. On phones the panel is a bottom
 While you move around, the map shows the coarse global terrain (about 30 m). **Scouting** (Areas tab) loads the
 2 m LiDAR for everything on screen, bare earth only, only when you ask.
 For full 50 cm detail, **+ New area** walks through three steps:
-1. *How*: **drop a pin** (the 1 km DGT square it falls in) or **draw a shape** (click points around a valley or
-   ridge; finish on the first point, double-click or Enter; every square it touches is chosen).
-2. *Adjust*: **+**/**−** add or remove rings around a pin (3 × 3, then rounding off towards a circle: 9, 21, 37…
-   squares); **Edit squares** adds or removes single squares with a tap. **Include trees** also downloads the
-   "with trees" surface (twice the download); it is off by default. The download size is shown, with a warning
-   when the area is bigger than this device handles comfortably.
+1. *Draw*: click points around a valley, a ridge or any outline (finish on the first point, double-click, Enter or
+   **Finish**); every 1 km DGT square it touches is chosen. A single point gives the one square under it.
+2. *Adjust*: **+** adds a layer of squares all round (diagonals included, so corners stay square), **−** takes off
+   the outer layer (never below one square); click squares on the map to add or remove single ones. The drawn line
+   stays faintly as a reference. **Include trees** also downloads the "with trees" surface (twice the download); it
+   is off by default. The download size is shown, with a warning when the area is bigger than this device handles
+   comfortably. **Change squares** on a saved area opens this same step (areas saved as a pin and rings become plain
+   squares).
 3. *Load*: progress; when it's done the 3D tab opens, in 3D.
 
 Your areas open from the place name. Tap one to go there (in 3D); ☆ marks the one the app opens on. The ⋮ menu has
@@ -45,7 +47,7 @@ behind), for the place in view; the times of day then pick hours on that date, a
 The **settings** button on the map (also in full screen) holds vertical exaggeration, relief opacity, the map
 underneath (none, streets, satellite), the **colours** (terrain: tints the grey styles and the time-of-day light;
 background: where there is no terrain, in 2D and behind the 3D model; both remembered), what shows on the map
-(place names, the pin, the area squares; each set separately in 2D and 3D), **Reset to defaults**, and storage.
+(place names, the area squares; each set separately in 2D and 3D), **Reset to defaults**, and storage.
 Names are drawn flat at a fixed size, also in 3D. A north arrow turns with the 3D view; click it to face north.
 Each area's ⋮ menu has **Files (GeoTIFF)**: the DGT sheet names (with a copy button) and **Save GeoTIFFs to this
 computer**, which writes the stored sheets to `data/exports/<area name>/` as Float32 GeoTIFFs (EPSG:3763, no data

@@ -47,42 +47,30 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
 
   <div class="sec new" id="newSec" hidden>
     <div class="newhead"><h2 id="newTitle">New area</h2><button id="newCancel" class="text">Cancel</button></div>
-    <ol class="steps" aria-label="Steps"><li id="st1">How</li><li id="st2">Adjust</li><li id="st3">Load</li></ol>
+    <ol class="steps" aria-label="Steps"><li id="st1">Draw</li><li id="st2">Adjust</li><li id="st3">Load</li></ol>
 
     <div id="step1">
       <div id="drawNow" class="howbox" hidden>
-        <p><i data-i="pen-line" data-s="18"></i> <span><b>Draw the area.</b> Click points around it on the map; click the first point or <b>Finish</b> to close the shape. Every 1 km square it touches is chosen.</span></p>
+        <p><i data-i="pen-line" data-s="18"></i> <span><b>Draw the area.</b> Click points around it on the map; click the first point or <b>Finish</b> to close the shape. Every 1 km square it touches is chosen; one point gives one square. You can grow or trim it next.</span></p>
         <div class="two-btn">
           <button id="s1Finish" class="wide"><i data-i="check" data-s="18"></i> <span>Finish</span></button>
           <button id="s1Undo" class="wide alt"><i data-i="undo-2" data-s="18"></i> <span>Undo</span></button>
         </div>
-        <button id="s1Pin" class="text">Use a pin and rings of squares instead</button>
-      </div>
-      <div id="pinNow" class="howbox" hidden>
-        <p><i data-i="map-pin" data-s="18"></i> <span><b>Drop the pin.</b> Tap the map at the middle of the area; then grow rings of 1 km squares around it.</span></p>
-        <button id="s1Draw" class="text">Draw a shape instead</button>
       </div>
       <div id="howChoose">
-        <div class="two-btn">
-          <button id="drawBtn" class="wide"><i data-i="pen-line" data-s="18"></i> <span>Draw a shape</span></button>
-          <button id="pinBtn" class="wide alt"><i data-i="map-pin" data-s="18"></i> <span>Drop a pin</span></button>
-        </div>
-        <p class="hint"><b>Shape:</b> click points around a valley or any outline; every square it touches is chosen. <b>Pin:</b> tap the map, then grow rings of 1 km squares around it.</p>
+        <button id="drawBtn" class="wide"><i data-i="pen-line" data-s="18"></i> <span>Draw a shape</span></button>
+        <p class="hint">Click points around a valley or any outline; every square it touches is chosen. A single point gives the one square under it.</p>
       </div>
     </div>
 
     <div id="step2" hidden>
       <div class="rings" id="ringsRow">
-        <button id="ringLess" aria-label="Remove the outer ring"><i data-i="minus" data-s="22"></i></button>
+        <button id="ringLess" aria-label="Remove the outer layer of squares"><i data-i="minus" data-s="22"></i></button>
         <div><b id="ringTxt"></b><small id="ringSub"></small></div>
-        <button id="ringMore" aria-label="Add a ring of squares"><i data-i="plus" data-s="22"></i></button>
+        <button id="ringMore" aria-label="Add a layer of squares all round"><i data-i="plus" data-s="22"></i></button>
       </div>
-      <div class="shaperow" id="shapeRow" hidden><b id="shapeTxt"></b><small id="shapeSub"></small></div>
-      <div class="two-btn editrow">
-        <button id="editBtn" class="wide alt" aria-pressed="false"><i data-i="grid-2x2" data-s="18"></i> <span>Edit squares</span></button>
-        <button id="areaMove" class="wide alt" aria-pressed="false"><i data-i="move" data-s="18"></i> <span>Move pin</span></button>
-        <button id="redrawBtn" class="wide alt" hidden><i data-i="rotate-ccw" data-s="18"></i> <span>Draw again</span></button>
-      </div>
+      <p class="hint" id="sqHint">+ adds a layer of squares all round, − takes off the outer layer. Click squares on the map to add or remove single ones.</p>
+      <button id="redrawBtn" class="wide alt"><i data-i="rotate-ccw" data-s="18"></i> <span>Draw again</span></button>
       <label class="tog"><input type="checkbox" id="treesOn"> Include trees<small>also downloads the “with trees” surface (twice the download), for <b>With trees</b>, <b>Swipe</b> and <b>Canopy height</b>. You can add it later.</small></label>
       <p class="cost" id="areaCost"></p>
       <button id="areaLoad" class="wide"><i data-i="download" data-s="18"></i> <span>Load this area</span></button>
@@ -236,8 +224,6 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
   </div>
   <div class="ov attrib" id="attrib"></div>
   <div class="ov busy" id="busy" hidden></div>
-  <div class="ov pinning" id="pinning" hidden><i data-i="map-pin" data-s="18"></i> Tap the map to place the pin <button id="pinCancel">Cancel</button></div>
-  <div class="ov pinning" id="editing" hidden><i data-i="grid-2x2" data-s="18"></i> Tap squares to add or remove them <button id="editDone">Done</button></div>
   <div class="ov pinning" id="measuring" hidden><i data-i="ruler" data-s="18"></i> <span id="measTxt">Click two points to measure</span> <button id="measClear">Clear</button> <button id="measDone">Done</button></div>
   <div class="ov pinning" id="drawing" hidden><i data-i="pen-line" data-s="18"></i> <span id="drawTxt">Click points around the area</span> <button id="drawUndo"><i data-i="undo-2" data-s="16"></i> Undo</button> <button id="drawDone">Finish</button> <button id="drawCancel">Cancel</button></div>
 </main>
