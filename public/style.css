@@ -376,3 +376,6 @@ button.fold:hover h2{color:var(--blueInk)}
 #lightSec .lightBtns button small{font-weight:400;color:var(--mute);font-size:12px}
 #failBox .two-btn{display:flex;flex-direction:column;gap:8px}
 #failBox .two-btn button{width:100%}
+#sunCtl{user-select:none;-webkit-user-select:none;-moz-user-select:none;touch-action:none}
+#sunCtl text{pointer-events:none}
+#sunCtl .nbtn text{pointer-events:none}

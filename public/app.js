@@ -2126,7 +2126,11 @@ function preview() {
   requestAnimationFrame(() => { try { G3.relight(true); } finally { previewBusy = false; } });
 }
 /** Light changed for good: 2D redraws; 3D only re-shades its picture (the model's shape is unchanged). */
-const relit = () => { ui(); if (S.d3) G3.relight(false); else draw(); };
+// In 3D the full-quality shading takes a while (seconds on a slower Mac), and the page can't react meanwhile:
+// it waits a moment after the last change, and a new drag or slider move cancels it (the quick preview shows till then).
+let relitT = null;
+const relit = () => { ui(); clearTimeout(relitT); if (!S.d3) { draw(); return; } preview(); relitT = setTimeout(() => G3.relight(false), 900); };
+const relitHold = () => clearTimeout(relitT);
 /** Month and hour marks above the date and time sliders: click one to jump there. */
 const MONTHS = 'JFMAMJJASOND', MDAY = [1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
 const tickPos = (v, min, max) => `calc(9px + (100% - 18px) * ${((v - min) / (max - min)).toFixed(4)})`;
@@ -2315,12 +2319,15 @@ function sunSet(az, alt, done) {
   const pt = e => { const b = svg.getBoundingClientRect(), k = 300 / b.width; return [(e.clientX - b.left) * k, (e.clientY - b.top) * k]; };
   svg.addEventListener('pointerdown', e => {
     const h = e.target.closest('[data-h]'); if (!h) return;
+    relitHold();
     if (h.dataset.h === 'north') { sunNorth = !sunNorth; ui(); e.preventDefault(); return; }
     sunDrag = h.dataset.h; svg.setPointerCapture(e.pointerId); e.preventDefault();
     // The arc itself is turned by dragging sideways, as if grabbing it (its far side moves with the hand, its near side against it).
     if (h.classList.contains('arcgrab')) { const [x] = pt(e), [, fy] = sunPt(S.az, 0); sunDrag = { x0: x, az0: S.az, sign: fy < SUN.cy ? 1 : -1 }; }
   });
-  svg.addEventListener('pointermove', e => {
+  svg.addEventListener('dragstart', e => e.preventDefault());
+  svg.addEventListener('lostpointercapture', () => end());
+  window.addEventListener('pointermove', e => {
     if (!sunDrag) return; const [x, y] = pt(e);
     if (typeof sunDrag === 'object') sunSet(sunDrag.az0 + sunDrag.sign * (x - sunDrag.x0) * 1.3, S.alt);
     else if (sunDrag === 'az') sunSet(Math.atan2(x - SUN.cx, -(y - SUN.cy) / SUN.K) / D2R - (S.d3 && !sunNorth ? G3.yaw() / D2R : 0), S.alt);
@@ -2333,7 +2340,7 @@ function sunSet(az, alt, done) {
     }
   });
   const end = () => { if (sunDrag) { sunDrag = null; relit(); } };
-  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+  window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
   svg.addEventListener('keydown', e => {
     if (e.key === 'n' || e.key === 'N') { sunNorth = !sunNorth; ui(); e.preventDefault(); return; }
     const k = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, 2], ArrowDown: [0, -2] }[e.key]; if (!k) return;
@@ -2346,8 +2353,8 @@ $('#setClose').onclick = () => setSettings(false);
 /* Default light: from the north-west, 30° high, true to the map (the usual reading of relief). */
 $('#lightReset').onclick = () => { sunSet(LOOK.az, LOOK.alt, false); relit(); };
 // Moving the date or the time is asking for the real sun.
-$('#doy').oninput = e => { S.real = true; S.doy = +e.target.value; realApply(false); };
-$('#tm').oninput = e => { S.real = true; S.tm = +e.target.value; realApply(false); };
+$('#doy').oninput = e => { relitHold(); S.real = true; S.doy = +e.target.value; realApply(false); };
+$('#tm').oninput = e => { relitHold(); S.real = true; S.tm = +e.target.value; realApply(false); };
 for (const id of ['doy', 'tm']) $('#' + id).onchange = () => relit();
 document.addEventListener('fullscreenchange', () => { $('#fs').innerHTML = ico(document.fullscreenElement ? 'minimize' : 'maximize', 20); });
 
