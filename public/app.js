@@ -224,6 +224,7 @@ function trimCache() {
 let arriveT = 0;
 let loading = false, lastArrDraw = 0;
 function tileArrived() {
+  if (S.d3 && G3.settling()) return;   // entering 3D: the model is built once everything has arrived
   if (S.d3) {
     // New data in 3D: refresh quietly, at most every 15 s, so a loading area doesn't keep rebuilding the model.
     clearTimeout(arriveT);
@@ -848,7 +849,7 @@ function settle() { interacting = true; clearTimeout(settleT); settleT = setTime
 
 /* ---------- 3D view (plain WebGL2) ---------- */
 const G3 = (() => {
-  const c = $('#gl'); let gl = null, prog = null, vao = null, bufs = [], tex = null, nIdx = 0, reg = null, U = {}, building = false;
+  const c = $('#gl'); let gl = null, prog = null, vao = null, bufs = [], tex = null, nIdx = 0, reg = null, U = {}, building = false, settling = false;
   const cam = { yaw: 0.35, pitch: 0.62, dist: 1000, tx: 0, ty: 0, tz: 0, ortho: false, saved: null };   // ortho: the 2D top view
   const VS = '#version 300 es\nin vec3 p;in vec2 t;uniform mat4 M;out vec2 v;out vec3 w;void main(){v=t;w=p;gl_Position=M*vec4(p,1.0);}';
   // C: the background colour, also used where the texture has no terrain.
@@ -1090,7 +1091,16 @@ const G3 = (() => {
       const b = boxOf(a.polys.flat()), m = Math.max(b[2] - b[0], b[3] - b[1]) * 0.01;
       reg = { wx0: b[0] - m, wy0: b[3] + m, ww: b[2] - b[0] + 2 * m, wh: b[3] - b[1] + 2 * m, polys: a.polys, name: a.name, custom: a.custom, pin: a.pin, trees: a.trees };
     } else { const r = res(); reg = { wx0: V.mx - W / 2 * r, wy0: V.my + H / 2 * r, ww: W * r, wh: H * r, trees: treesOnScreen() }; }
-    resize(); await waitTiles(); await rebuild(false); return true;
+    // The model shows only once complete: built while hidden, then again when every detail tile has arrived.
+    resize(); settling = true; c.style.visibility = 'hidden';
+    try {
+      await waitTiles(); await rebuild(false);
+      const pending = () => [...queue.values()].filter(q => q.group === 'd').length + active.d, t0 = performance.now();
+      let more = false;
+      while (S.d3 && pending() && performance.now() - t0 < 120000) { more = true; busy(true, `Loading the details… ${pending()} piece${pending() === 1 ? '' : 's'} left`); await new Promise(r => setTimeout(r, 400)); }
+      if (more && S.d3) await rebuild(true);
+    } finally { settling = false; c.style.visibility = ''; busy(false); }
+    draw(); return true;
   }
   function resize() { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -1141,7 +1151,7 @@ const G3 = (() => {
   };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
   c.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clampD(cam.dist * Math.exp(e.deltaY * 0.0012)); draw(); }, { passive: false });
-  return { enter, rebuild, relight, render, resize, region: () => reg, yaw: () => cam.yaw, faceNorth: () => { cam.yaw = 0; render(); }, setOrtho, ortho: () => cam.ortho,
+  return { enter, rebuild, relight, render, settling: () => settling, resize, region: () => reg, yaw: () => cam.yaw, faceNorth: () => { cam.yaw = 0; render(); }, setOrtho, ortho: () => cam.ortho,
     lastBuilt: () => built, builds: () => builds, zoom: f => { cam.dist = clampD(cam.dist * f); draw(); }, home: () => { home(); draw(); } };
 })();
 
@@ -1606,20 +1616,20 @@ function drawAreas(ctx) {
 const mbText = mb => (mb >= 1000 ? (mb / 1000).toFixed(1) + ' GB' : Math.max(1, Math.round(mb)) + ' MB');
 let menuOpen = null, dropAsk = null, filesOpen = null, filesInfo = null, joinOpen = null, joinAsk = null, fieldOpen = null, FIELD = {};   // filesInfo: {id, sheets, folder, local, saving, saved, err}
 /** The area's DGT sheets by name, and saving them as GeoTIFFs in a folder on this computer. */
-/* ---------- Send to iPad: the area as a package for the field viewer (public/field), built square by square ---------- */
+/* ---------- Publish to the web: the area as a package for the field viewer (public/field), built square by square ---------- */
 function fieldBlock(a) {
   const f = FIELD[a.id] || {}, n = a.cells.filter(c => c.n).length || a.cells.length;
   const style = $(`#modes [data-m="${S.mode}"]`)?.textContent || 'Hillshade';
   if (f.err) return `<div class="files"><p class="hint warn">${esc(f.err)}</p><button data-fieldgo="${esc(a.id)}">${ico('rotate-ccw', 18)}Try again</button></div>`;
   if (f.busy) return `<div class="files"><p class="hint">${esc(f.busy)}</p></div>`;
-  if (f.url) return `<div class="files"><p class="hint ok">${ico('circle-check', 16)} On the iPad, open:</p><p><code class="link">${esc(f.url)}</code></p>
-    <button data-fieldcopy="${esc(a.id)}">${ico('copy', 18)}Copy the link</button><p class="hint">With the Mac and iPad on the same Apple account, it pastes straight into Safari on the iPad. There, tap the download button to keep it for offline use, and Share → Add to Home Screen for an app icon.</p></div>`;
+  if (f.url) return `<div class="files"><p class="hint ok">${ico('circle-check', 16)} Published. Open it on the iPad or phone:</p><p><code class="link">${esc(f.url)}</code></p>
+    <button data-fieldcopy="${esc(a.id)}">${ico('copy', 18)}Copy the link</button><p class="hint">With the Mac and iPad or iPhone on the same Apple account, it pastes straight into Safari there. Tap the download button to keep it for offline use, and Share → Add to Home Screen for an app icon.</p></div>`;
   if (f.made) return `<div class="files"><p class="hint ok">${ico('circle-check', 16)} Package made: ${f.made.squares} squares, ${(f.made.bytes / 1e6).toFixed(0)} MB.</p>
-    ${f.canPublish ? `<button data-fieldpub="${esc(a.id)}">${ico('arrow-right', 18)}Publish for the iPad</button><p class="hint">Sends it to your Netlify site “${esc(f.site || 'lidar-field')}” (made the first time). Anyone with the link could open it; the link is hard to guess and the site lists nothing.</p>`
-      : `<p class="hint">To publish it for the iPad, the app needs a Netlify access token, once. Make one at <a href="https://app.netlify.com/user/applications#personal-access-tokens" target="_blank" rel="noopener">Netlify → User settings → Applications</a> (New access token), then paste it here. It is kept on this Mac only.</p>
+    ${f.canPublish ? `<button data-fieldpub="${esc(a.id)}">${ico('arrow-right', 18)}Publish</button><p class="hint">Sends it to your Netlify site “${esc(f.site || 'lidar-field')}” (made the first time). Anyone with the link could open it; the link is hard to guess and the site lists nothing.</p>`
+      : `<p class="hint">To publish it, the app needs a Netlify access token, once. Make one at <a href="https://app.netlify.com/user/applications#personal-access-tokens" target="_blank" rel="noopener">Netlify → User settings → Applications</a> (New access token), then paste it here. It is kept on this Mac only.</p>
         <div class="tokrow"><input type="password" id="nlTok" placeholder="Netlify access token" autocomplete="off"><button data-fieldtok="${esc(a.id)}">${ico('check', 18)}Save</button></div>`}
     <button data-fieldgo="${esc(a.id)}">${ico('rotate-ccw', 18)}Make it again</button></div>`;
-  return `<div class="files"><p class="hint">A package of this area for an iPad or phone in the field: the relief as you see it now (${esc(style)}${S.real ? ', real sun' : ''}) at 50 cm, a 3D model, heights, place names and geosites, your GPS position and measuring, also offline. About ${Math.round(n * 1.8)} MB.</p>
+  return `<div class="files"><p class="hint">A web page of this area to take into the field on an iPad or phone, also offline: the relief as you see it now (${esc(style)}${S.real ? ', real sun' : ''}) at 50 cm, a 3D model, heights, place names and geosites, your GPS position and measuring. About ${Math.round(n * 1.8)} MB.</p>
     <button data-fieldgo="${esc(a.id)}">${ico('download', 18)}Make the package</button></div>`;
 }
 /** Shades one square's 50 cm grid (w × w with a margin) in the current style and light; NaN stays transparent. */
@@ -1760,7 +1770,7 @@ function areaUi() {
       <button data-edit="${esc(a.id)}">${ico('grid-2x2', 18)}Change squares</button>
       ${a.treesPart ? `<button data-trees="${esc(a.id)}">${ico('trees', 18)}Add trees to the rest</button>` : ''}
       ${a.trees ? `<button data-drop="${esc(a.id)}"${dropAsk === a.id ? ' class="danger"' : ''}>${ico('trees', 18)}${dropAsk === a.id ? `Tap again: remove trees${a.ownTrees ? ` (frees ≈ ${mbText(mb)})` : ''}` : 'Remove trees'}</button>` : `<button data-trees="${esc(a.id)}">${ico('trees', 18)}Add trees</button>`}
-      <button data-field="${esc(a.id)}" aria-expanded="${fieldOpen === a.id}">${ico('tablet', 18)}Send to iPad…</button>
+      <button data-field="${esc(a.id)}" aria-expanded="${fieldOpen === a.id}">${ico('tablet', 18)}Publish to the web…</button>
       ${fieldOpen === a.id ? fieldBlock(a) : ''}
       ${areas.some(b => b.id !== a.id && b.src === a.src) ? `<button data-join="${esc(a.id)}" aria-expanded="${joinOpen === a.id}">${ico('layers', 18)}Join with another area…</button>` : ''}
       ${joinOpen === a.id ? joinBlock(a) : ''}

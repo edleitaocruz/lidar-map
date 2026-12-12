@@ -31,9 +31,11 @@ async function squaresOf(area) {
   for (const u of area.cells.flatMap(c => c.units)) {
     const meta = await sheets.getJSON(`${u.coll}/${u.num}/meta`); if (!meta) continue;
     const item = (await sheets.getJSON(`${u.coll}/${u.num}/item`)) || {};
-    const half = Math.abs((meta.x0 / meta.rx) % 1) === 0.5;
-    const left = item.rect ? item.rect[0] : half ? meta.x0 - meta.rx / 2 : meta.x0, top = item.rect ? item.rect[3] : half ? meta.y0 + Math.abs(meta.ry) / 2 : meta.y0;
-    const sx = Math.round(left / 1000), sy = Math.round(top / 1000) - 1, key = `${sx}_${sy}`;
+    // Which 1 km square: from the catalogue's square when known (a sheet cut short at the survey's edge has a raster
+    // smaller than its square), else from the raster's middle.
+    const half = Math.abs((meta.x0 / meta.rx) % 1) === 0.5, left = half ? meta.x0 - meta.rx / 2 : meta.x0, top = half ? meta.y0 + Math.abs(meta.ry) / 2 : meta.y0;
+    const r = item.rect || [left, top - meta.h * Math.abs(meta.ry), left + meta.w * meta.rx, top];
+    const sx = Math.floor((r[0] + r[2]) / 2000), sy = Math.floor((r[1] + r[3]) / 2000), key = `${sx}_${sy}`;
     const s = by.get(key) || { sq: key, left: sx * 1000, top: (sy + 1) * 1000, units: {} };
     s.units[u.coll.startsWith('MDS') ? 'MDS' : 'MDT'] = u; by.set(key, s);
   }
@@ -101,7 +103,7 @@ async function walk(dir, base = dir) {
 }
 async function publish() {
   const token = await netlifyToken();
-  if (!token) return { error: 'Publishing is not set up yet: it needs a Netlify access token (see “Send to iPad” in the README).' };
+  if (!token) return { error: 'Publishing is not set up yet: it needs a Netlify access token (see “Publish to the web” in the README).' };
   // A site of its own (not the app's site, which rebuilds from GitHub on every push and would drop the packages).
   const name = process.env.NETLIFY_FIELD_SITE || 'lidar-field', saved = path.join(ROOT, '.netlify-field-site');
   let siteId = null; try { siteId = (await fs.readFile(saved, 'utf8')).trim(); } catch {}

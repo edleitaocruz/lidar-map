@@ -55,7 +55,7 @@ export default async req => {
     }
     // DGT ties its sheets at the centre of the corner pixel; GeoTIFF here is tied at the corner (pixel is area).
     const half = Math.abs((m.x0 / m.rx) % 1) === 0.5;
-    const x0 = item.rect ? item.rect[0] : half ? m.x0 - m.rx / 2 : m.x0, y0 = item.rect ? item.rect[3] : half ? m.y0 + m.ry / 2 : m.y0;
+    const x0 = half ? m.x0 - m.rx / 2 : m.x0, y0 = half ? m.y0 + m.ry / 2 : m.y0;   // the raster's own corner (sheets at the survey's edge are cut short)
     const name = `${safe(item.id || `${u.coll}-${u.num}`)}.tif`;
     const tif = writeGeoTiff(z, { w: m.w, h: m.h, x0, y0, rx: m.rx, ry: m.ry, epsg: m.epsg || 3763, description: `DGT ${item.id || u.coll + ' ' + u.num}, ${area.name}` });
     await fs.writeFile(path.join(dir, name), tif);

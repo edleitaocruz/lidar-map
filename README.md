@@ -77,7 +77,7 @@ OpenStreetMap (caves, outcrops and fossil sites, named rocks, arches, cliffs, go
 close up as hollow diamonds.
 
 Settings also shows what is stored (bare earth and trees separately) and can delete 50 cm sheets no saved area uses, or all 2 m terrain.
-**Send to iPad** (area menu ⋮ → Send to iPad…) packs a loaded area for the field: the relief as it looks now (style,
+**Publish to the web** (area menu ⋮ → Publish to the web…) packs a loaded area for the field: the relief as it looks now (style,
 light, colours) as 50 cm pictures, 1 m heights (3D model, heights on tap, measuring with climb and descent), place
 names and geosites. The package is written to `data/field/p/<area>/` (about 1–2 MB per square) and opens in a small
 viewer (`public/field/`) that shows your GPS position and compass heading, and keeps the area offline on the device.
