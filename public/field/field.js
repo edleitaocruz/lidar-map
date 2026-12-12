@@ -103,7 +103,7 @@ const X = e => W / 2 + (e - V.cx) * V.s, Y = n => H / 2 - (n - V.cy) * V.s;
 const E = x => V.cx + (x - W / 2) / V.s, N = y => V.cy - (y - H / 2) / V.s;
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
-  for (const c of [cv, $('#gl')]) { c.width = W * DPR; c.height = H * DPR; }
+  for (const c of [cv, $('#gl'), $('#ov3')]) { c.width = W * DPR; c.height = H * DPR; }
   if (mode3d) G3.draw(); else draw();
 }
 window.addEventListener('resize', resize);
@@ -125,23 +125,38 @@ function paint() {
   gpsDraw();
   scaleUi();
 }
-function labels() {
-  const boxes = [], all = [...(meta.geosites || []).map(g => ({ ...g, geo: 1, r: 1 })), ...(meta.labels || [])].sort((p, q) => (p.r || 5) - (q.r || 5));
-  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round';
+/** Names and geosites. proj(p) gives the screen point and the scale there (px per metre), or null when not shown. */
+function labelsWith(g, proj) {
+  const boxes = [], all = [...(meta.geosites || []).map(q => ({ ...q, geo: 1, r: 1 })), ...(meta.labels || [])].sort((p, q) => (p.r || 5) - (q.r || 5));
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
   for (const p of all) {
-    if (p.min && V.s < p.min) continue;
-    const x = X(p.e), y = Y(p.n); if (x < -60 || y < -20 || x > W + 60 || y > H + 20) continue;
+    p._box = null;
+    const at = proj(p); if (!at) continue;
+    const [x, y, sc] = at;
+    if (p.min && sc < p.min) continue;
+    if (x < -60 || y < -20 || x > W + 60 || y > H + 20) continue;
     const fs = p.geo ? 13 : p.r <= 2 ? 14 : 12.5;
-    ctx.font = `${p.geo || p.r <= 2 ? 700 : 600} ${fs}px -apple-system,system-ui,sans-serif`;
-    const tw = ctx.measureText(p.t).width, bx = [x - tw / 2 - 3, y - fs - 8, x + tw / 2 + 3, y + 4];
+    g.font = `${p.geo || p.r <= 2 ? 700 : 600} ${fs}px -apple-system,system-ui,sans-serif`;
+    const tw = g.measureText(p.t).width, bx = [x - tw / 2 - 3, y - fs - 8, x + tw / 2 + 3, y + 4];
     if (boxes.some(b => b[0] < bx[2] && b[2] > bx[0] && b[1] < bx[3] && b[3] > bx[1])) continue;
+    if (at[3] && at[3]()) continue;   // hidden behind the terrain (3D): checked only for names that would be drawn
     boxes.push(bx); p._box = bx;
-    if (p.geo) { ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 5); ctx.lineTo(x - 5, y); ctx.closePath(); ctx.fillStyle = '#ab47bc'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2; ctx.stroke(); }
-    else { ctx.beginPath(); ctx.arc(x, y, 2.6, 0, 7); ctx.fillStyle = '#1d211e'; ctx.fill(); ctx.strokeStyle = 'rgba(250,248,242,.9)'; ctx.lineWidth = 1.5; ctx.stroke(); }
-    ctx.lineWidth = 3.2; ctx.strokeStyle = 'rgba(250,248,242,.92)'; ctx.strokeText(p.t, x, y - 8);
-    ctx.fillStyle = p.geo ? '#6a1b9a' : '#1d211e'; ctx.fillText(p.t, x, y - 8);
+    if (p.geo) { g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y); g.lineTo(x, y + 5); g.lineTo(x - 5, y); g.closePath(); g.fillStyle = '#ab47bc'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.stroke(); }
+    else { g.beginPath(); g.arc(x, y, 2.6, 0, 7); g.fillStyle = '#1d211e'; g.fill(); g.strokeStyle = 'rgba(250,248,242,.9)'; g.lineWidth = 1.5; g.stroke(); }
+    g.lineWidth = 3.2; g.strokeStyle = 'rgba(250,248,242,.92)'; g.strokeText(p.t, x, y - 8);
+    g.fillStyle = p.geo ? '#6a1b9a' : '#1d211e'; g.fillText(p.t, x, y - 8);
   }
-  labels.drawn = all.filter(p => p._box);
+  return all.filter(p => p._box);
+}
+function labels() { labels.drawn = labelsWith(ctx, p => [X(p.e), Y(p.n), V.s]); }
+/** You: the blue dot, the circle of accuracy (r px) and the heading cone (screen angle a, or null). */
+function youDot(g, x, y, r, a) {
+  g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = 'rgba(78,161,255,.15)'; g.fill();
+  if (a != null) {
+    g.beginPath(); g.moveTo(x, y); g.arc(x, y, 34, a - 0.45, a + 0.45); g.closePath();
+    const gr = g.createRadialGradient(x, y, 4, x, y, 34); gr.addColorStop(0, 'rgba(78,161,255,.6)'); gr.addColorStop(1, 'rgba(78,161,255,0)'); g.fillStyle = gr; g.fill();
+  }
+  g.beginPath(); g.arc(x, y, 7.5, 0, 7); g.fillStyle = '#4ea1ff'; g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke();
 }
 function scaleUi() {
   const target = 110 / V.s, pow = 10 ** Math.floor(Math.log10(target)), step = [1, 2, 5, 10].map(k => k * pow).filter(v => v <= target).pop() || pow;
@@ -151,13 +166,7 @@ function scaleUi() {
 /* ---------- where you are ---------- */
 function gpsDraw() {
   const p = GPS.pos; if (!p) return;
-  const x = X(p.e), y = Y(p.n), r = Math.max(8, p.acc * V.s);
-  ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = 'rgba(78,161,255,.15)'; ctx.fill();
-  if (GPS.head != null) {
-    const h = (GPS.head - 90) * D; ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, 34, h - 0.45, h + 0.45); ctx.closePath();
-    const g = ctx.createRadialGradient(x, y, 4, x, y, 34); g.addColorStop(0, 'rgba(78,161,255,.6)'); g.addColorStop(1, 'rgba(78,161,255,0)'); ctx.fillStyle = g; ctx.fill();
-  }
-  ctx.beginPath(); ctx.arc(x, y, 7.5, 0, 7); ctx.fillStyle = '#4ea1ff'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+  youDot(ctx, X(p.e), Y(p.n), Math.max(8, p.acc * V.s), GPS.head != null ? (GPS.head - 90) * D : null);
 }
 function gpsStart() {
   if (!navigator.geolocation) return card('<b>No location</b><p>This browser cannot give a position.</p>');
@@ -175,7 +184,8 @@ function gpsStart() {
   { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
 }
 function gpsStop() { if (GPS.watch != null) navigator.geolocation.clearWatch(GPS.watch); GPS.on = GPS.follow = false; GPS.watch = null; $('#bGps').setAttribute('aria-pressed', 'false'); }
-function compass() { window.addEventListener('deviceorientation', e => { const h = e.webkitCompassHeading ?? (e.absolute && e.alpha != null ? 360 - e.alpha : null); if (h != null) { GPS.head = h; if (GPS.pos) (mode3d ? null : draw()); } }, true); }
+function compass() { window.addEventListener('deviceorientation', e => { const h = e.webkitCompassHeading ?? (e.absolute && e.alpha != null ? 360 - e.alpha : null); if (h != null) { GPS.head = h; if (GPS.pos) (mode3d ? draw3() : draw()); } }, true); }
+let q3 = false; const draw3 = () => { if (!q3) { q3 = true; requestAnimationFrame(() => { q3 = false; G3.draw(); }); } };
 $('#bGps').onclick = () => { if (!GPS.on) gpsStart(); else if (!GPS.follow && GPS.pos) { GPS.follow = true; $('#bGps').setAttribute('aria-pressed', 'true'); V.cx = GPS.pos.e; V.cy = GPS.pos.n; draw(); } else gpsStop(); };
 
 /* ---------- a tap: what is here ---------- */
@@ -312,15 +322,38 @@ const G3 = (() => {
     gl.useProgram(prog); const { M, far } = matrix(); gl.uniformMatrix4fv(U.M, false, M); gl.uniform1f(U.far, far); gl.uniform4f(U.col, 0, 0, 0, 0);
     for (const m of meshes) { gl.bindVertexArray(m.vao); gl.bindTexture(gl.TEXTURE_2D, m.tex); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0); }
     { const mm = measureMesh(); if (mm) solid(mm, 0.86, 0.76, 0.59); }
-    // You: a blue post standing on the ground.
+    overlay(M);
+  }
+  /** Names and your position drawn flat over the model, where their ground points land on screen. */
+  function overlay(M) {
+    const g = $('#ov3').getContext('2d'); g.setTransform(DPR, 0, 0, DPR, 0, 0); g.clearRect(0, 0, W, H);
+    const fov = 0.9, k = H / (2 * Math.tan(fov / 2));
+    const proj = (e, n, h) => {
+      const x = e - o[0], y = (h - zMid) * ex, z = -(n - o[1]);
+      const cx = M[0] * x + M[4] * y + M[8] * z + M[12], cy = M[1] * x + M[5] * y + M[9] * z + M[13], cw = M[3] * x + M[7] * y + M[11] * z + M[15];
+      if (cw <= 1) return null;
+      return [(cx / cw * 0.5 + 0.5) * W, (1 - (cy / cw * 0.5 + 0.5)) * H, k / cw, x, y, z];
+    };
+    // Hidden when the terrain rises above the line from the eye to the point.
+    const hidden = (x, y, z) => {
+      const { eye } = last;
+      for (let t = 0.04; t < 0.97; t += 0.03) {
+        const px = eye[0] + (x - eye[0]) * t, py = eye[1] + (y - eye[1]) * t, pz = eye[2] + (z - eye[2]) * t, h = heightAt(px + o[0], o[1] - pz);
+        if (h === h && (h - zMid) * ex > py + 1) return true;
+      }
+      return false;
+    };
+    if (showNames) labelsWith(g, p => {
+      const h = heightAt(p.e, p.n); if (h !== h) return null;
+      const q = proj(p.e, p.n, h); if (!q) return null;
+      return [q[0], q[1], q[2], () => hidden(q[3], q[4], q[5])];
+    });
     if (GPS.pos) {
-      const h = heightAt(GPS.pos.e, GPS.pos.n);
-      if (h === h) {
-        const x = GPS.pos.e - o[0], z = -(GPS.pos.n - o[1]), y = (h - zMid) * ex, L = cam.dist / 25, w = cam.dist / 600;
-        const pts = new Float32Array([x - w, y, z, x + w, y, z, x - w, y + L, z, x + w, y, z, x + w, y + L, z, x - w, y + L, z, x, y, z - w, x, y, z + w, x, y + L, z - w, x, y, z + w, x, y + L, z + w, x, y + L, z - w]);
-        const vao = gl.createVertexArray(); gl.bindVertexArray(vao); const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, pts, gl.STREAM_DRAW);
-        const Lp = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(Lp); gl.vertexAttribPointer(Lp, 3, gl.FLOAT, false, 0, 0);
-        gl.uniform4f(U.col, 0.31, 0.63, 1, 1); gl.drawArrays(gl.TRIANGLES, 0, 12); gl.deleteBuffer(b); gl.deleteVertexArray(vao);
+      const h = heightAt(GPS.pos.e, GPS.pos.n), q = h === h && proj(GPS.pos.e, GPS.pos.n, h);
+      if (q) {
+        let a = null;
+        if (GPS.head != null) { const f = proj(GPS.pos.e + Math.sin(GPS.head * D) * 30, GPS.pos.n + Math.cos(GPS.head * D) * 30, h); if (f) a = Math.atan2(f[1] - q[1], f[0] - q[0]); }
+        youDot(g, q[0], q[1], Math.max(8, GPS.pos.acc * q[2]), a);
       }
     }
   }
@@ -369,11 +402,11 @@ const G3 = (() => {
   }
   async function enter() {
     if (!gl && !init()) { card('<b>3D is not available</b><p>This browser has WebGL 2 turned off.</p>'); return false; }
-    c.style.display = 'block'; resize();
+    c.style.display = 'block'; $('#ov3').style.display = 'block'; resize();
     if (!meshes.length) await build();
     draw(); return true;
   }
-  function leave() { c.style.display = 'none'; }
+  function leave() { c.style.display = 'none'; $('#ov3').style.display = 'none'; }
   // Touch: one finger turns the view, two pinch (zoom) and move (pan).
   const pts = new Map(); let pinch = null, tap = null;
   c.addEventListener('pointerdown', e => { c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); pinch = null; tap = pts.size === 1 ? { x: e.clientX, y: e.clientY, moved: false } : null; });
