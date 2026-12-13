@@ -38,7 +38,7 @@ async function noteDir(base, n, create) {
 }
 function markdown(n) {
   const coords = `${(+n.lat).toFixed(6)}, ${(+n.lon).toFixed(6)}`;
-  return `---\nid: ${n.id}\ntitle: ${JSON.stringify(n.title || '')}\ncreated: ${n.created}\nupdated: ${n.updated}\ntags: [${(n.tags || []).map(t => JSON.stringify(t)).join(', ')}]\n` +
+  return `---\nid: ${n.id}\ntitle: ${JSON.stringify(n.title || '')}\ncreated: ${n.created}\nupdated: ${n.updated}\ntags: [${(n.tags || []).map(t => JSON.stringify(t)).join(', ')}]\n${n.must ? 'must_visit: true\n' : ''}` +
     `position: ${coords}\nmap: https://www.openstreetmap.org/?mlat=${(+n.lat).toFixed(6)}&mlon=${(+n.lon).toFixed(6)}#map=16/${(+n.lat).toFixed(5)}/${(+n.lon).toFixed(5)}\n---\n\n` +
     `# ${n.title || 'Note'}\n\n${n.text || ''}\n\n${(n.photos || []).map(p => `![](${path.basename(p.f)})`).join('\n')}\n`;
 }

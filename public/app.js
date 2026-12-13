@@ -735,9 +735,9 @@ function drawLabel(ctx, p, x, y, scale, boxes) {
     const tw = ctx.measureText(label).width, nb = [x - 10 * k, y - 23 * k, x + 13 * k + tw + 4, y + 2];
     if (boxes.some(b => b[0] < nb[2] && b[2] > nb[0] && b[1] < nb[3] && b[3] > nb[1])) return false;
     boxes.push(nb);
-    ctx.save(); if (p.editing) ctx.globalAlpha = 0.65; drawPinHead(ctx, x, y, '#f9c11a', k);
-    ctx.textAlign = 'left'; ctx.lineWidth = 4 * scale; ctx.strokeStyle = 'rgba(28,22,4,0.9)'; ctx.strokeText(label, x + 11 * k, y - 15 * k);
-    ctx.fillStyle = '#ffe58a'; ctx.fillText(label, x + 11 * k, y - 15 * k); ctx.restore();
+    ctx.save(); if (p.editing) ctx.globalAlpha = 0.65; drawPinHead(ctx, x, y, p.note?.must ? '#e5322d' : '#f9c11a', k);
+    ctx.textAlign = 'left'; ctx.lineWidth = 4 * scale; ctx.strokeStyle = p.note?.must ? 'rgba(40,6,4,0.9)' : 'rgba(28,22,4,0.9)'; ctx.strokeText(label, x + 11 * k, y - 15 * k);
+    ctx.fillStyle = p.note?.must ? '#ffb4ad' : '#ffe58a'; ctx.fillText(label, x + 11 * k, y - 15 * k); ctx.restore();
     return nb;
   }
   const w = ctx.measureText(label).width, ly = special ? y - fs * 0.9 : y, box = [x - w / 2 - 3, ly - fs * 0.6, x + w / 2 + 3, ly + fs * 0.6];
@@ -2359,7 +2359,7 @@ function notesUi() {
     : !shown.length ? '<li class="empty"><p class="hint">No notes match.</p></li>'
     : shown.map(n => {
       const d = Math.hypot(lonToX(n.lon) - cx, latToY(n.lat) - cy) * Math.cos(n.lat * D2R);
-      return `<li><button data-nopen="${esc(n.id)}"><span class="nt"><b>${esc(n.title || 'Untitled')}</b><small>${noteWhen(n)} · ${fmtLen(d)} away${n.photos?.length ? ` · ${ico('camera', 12)} ${n.photos.length}` : ''}</small>${n.tags?.length ? `<span class="ntags">${n.tags.map(t => `<i>${esc(t)}</i>`).join('')}</span>` : ''}</span></button></li>`;
+      return `<li><button data-nopen="${esc(n.id)}"><span class="nt"><b>${n.must ? `<span class="mustpin" title="Must visit">${ico('map-pin', 14)}</span> ` : ''}${esc(n.title || 'Untitled')}</b><small>${noteWhen(n)} · ${fmtLen(d)} away${n.photos?.length ? ` · ${ico('camera', 12)} ${n.photos.length}` : ''}</small>${n.tags?.length ? `<span class="ntags">${n.tags.map(t => `<i>${esc(t)}</i>`).join('')}</span>` : ''}</span></button></li>`;
     }).join('');
 }
 async function photoThumbs(list) {
@@ -2371,6 +2371,7 @@ async function noteViewUi() {
   const n = NOTES.list.find(x => x.id === NOTES.open); if (!n) { NOTES.open = null; return notesUi(); }
   $('#noteView').innerHTML = `<button class="text back" id="nBack">${ico('arrow-left', 18)} All notes</button>
     <h3 class="ntitle">${esc(n.title || 'Untitled')}</h3><p class="hint">${noteWhen(n)} · ${fmtCoords(n)}</p>
+    ${n.must ? `<p class="mustbadge">${ico('map-pin', 14)} Must visit</p>` : ''}
     ${n.tags?.length ? `<div class="chips small">${n.tags.map(t => `<span class="chip">${ico('tag', 13)} ${esc(t)}</span>`).join('')}</div>` : ''}
     <div class="ntext">${linkify(n.text) || '<span class="hint">No text.</span>'}</div>
     <div class="nphotos" id="nPhotos">${(n.photos || []).map(() => '<span class="ph"></span>').join('')}</div>
@@ -2394,6 +2395,7 @@ async function noteEditUi() {
   $('#noteView').innerHTML = `<h3 class="ntitle">${isNew ? 'New note' : 'Edit note'}</h3>
     <label class="fld">Title<input id="neTitle" value="${esc(n.title || '')}" placeholder="What is here"></label>
     <label class="fld">Text <small>links become clickable</small><textarea id="neText" rows="6" placeholder="Notes, observations, links…">${esc(n.text || '')}</textarea></label>
+    <label class="tog must"><input type="checkbox" id="neMust"${n.must ? ' checked' : ''}> Must visit<small>its pin turns red</small></label>
     <label class="fld">Tags <small>separated by commas</small><input id="neTags" value="${esc(n.tags.join(', '))}" placeholder="e.g. dolmen, to visit"></label>
     ${tags.length ? `<div class="chips small">${tags.map(t => `<button class="chip" data-addtag="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>` : ''}
     <div class="fld">Photos<div class="nphotos" id="nePhotos"></div><label class="wide alt filebtn">${ico('image-plus', 18)} <span>Add photos</span><input type="file" id="neFiles" accept="image/*" multiple hidden></label></div>
@@ -2401,8 +2403,9 @@ async function noteEditUi() {
     <p class="hint">${ico('crosshair', 14)} Position: ${fmtCoords(n)}${NOTES.found && near(NOTES.found, n) ? ' (the photo\'s location)' : ''}. Click the map to move it.</p>
     ${NOTES.found && !near(NOTES.found, n) ? `<button class="wide alt" id="neHere">${ico('map-pin', 18)} <span>Use the photo's location</span></button>` : ''}
     <div class="two-btn"><button class="wide alt" id="neCancel">Cancel</button><button class="wide" id="neSave">${ico('check', 18)} <span>Save</span></button></div>`;
-  const keep = () => { n.title = $('#neTitle').value; n.text = $('#neText').value; n.tags = $('#neTags').value.split(',').map(t => t.trim()).filter(Boolean).filter((t, i, a) => a.indexOf(t) === i); };
+  const keep = () => { n.title = $('#neTitle').value; n.text = $('#neText').value; n.tags = $('#neTags').value.split(',').map(t => t.trim()).filter(Boolean).filter((t, i, a) => a.indexOf(t) === i); n.must = $('#neMust').checked; };
   for (const id of ['neTitle', 'neText', 'neTags']) $('#' + id).oninput = keep;
+  $('#neMust').onchange = () => { keep(); draw(); };
   $('#noteView').querySelectorAll('[data-addtag]').forEach(b => (b.onclick = () => { keep(); n.tags.push(b.dataset.addtag); noteEditUi(); }));
   $('#neFiles').onchange = async e => {
     keep(); let found = null, failed = 0, none = 0;

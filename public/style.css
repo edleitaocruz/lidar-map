@@ -414,3 +414,6 @@ button.fold:hover h2{color:var(--blueInk)}
 :root[data-theme=dark] .notepin{color:#f9c11a}
 .hint.warnhint{color:#b5651d}
 :root[data-theme="dark"] .hint.warnhint{color:#e8a86a}
+.mustpin{color:#e5322d;vertical-align:-2px}
+.mustbadge{color:#e5322d;font-weight:600;margin:4px 0;display:flex;gap:4px;align-items:center}
+:root[data-theme=dark] .mustbadge,:root[data-theme=dark] .mustpin{color:#ff6b61}

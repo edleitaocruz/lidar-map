@@ -92,7 +92,7 @@ viewer (`public/field/`) that shows your GPS position and compass heading, and k
 **Places** (the third tab, also opened by "Your areas") holds your **Areas** and your **Notes**. A note has a title,
 text (links become clickable), tags and photos, and a position: **New note** puts it in the middle of the map, and a
 click on the map moves it while editing. When an added photo carries its location (Exif GPS, JPEG or HEIC), **Use the
-photo's location** moves the note there. Notes show on the map as yellow pins (2D and 3D); click one to open it. They
+photo's location** moves the note there. A **Must visit** tick turns a note's pin red. Notes show on the map as yellow pins (2D and 3D); click one to open it. They
 can be searched and filtered by tag.
 - Notes are kept in a **private GitHub repository** of yours (one JSON file per note, photos beside it), so the Mac
   and the field viewer share them; each device also keeps them offline and sends changes when it can. Set it up in

@@ -165,9 +165,9 @@ function labelsWith(g, proj) {
       boxes.push(nb); p._box = nb;
       const k = 1.25; g.save(); if (p.editing) g.globalAlpha = 0.65; g.translate(x - 12 * k, y - 22 * k); g.scale(k, k);
       const body = new Path2D('M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0');
-      g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 3; g.fillStyle = '#f9c11a'; g.fill(body); g.shadowColor = 'transparent';
+      g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 3; g.fillStyle = p.note?.must ? '#e5322d' : '#f9c11a'; g.fill(body); g.shadowColor = 'transparent';
       g.strokeStyle = '#fff'; g.lineWidth = 1.6; g.stroke(body); g.fillStyle = '#fff'; g.beginPath(); g.arc(12, 10, 3, 0, 7); g.fill(); g.restore();
-      g.lineWidth = 4; g.strokeStyle = 'rgba(28,22,4,0.9)'; g.strokeText(p.t, x + 14, y - 18); g.fillStyle = '#ffe58a'; g.fillText(p.t, x + 14, y - 18);
+      g.lineWidth = 4; g.strokeStyle = p.note?.must ? 'rgba(40,6,4,0.9)' : 'rgba(28,22,4,0.9)'; g.strokeText(p.t, x + 14, y - 18); g.fillStyle = p.note?.must ? '#ffb4ad' : '#ffe58a'; g.fillText(p.t, x + 14, y - 18);
       g.textAlign = 'center'; continue;
     }
     const fs = p.geo ? 13 : p.r <= 2 ? 14 : 12.5;
@@ -359,7 +359,7 @@ async function sheetUi() {
     el.innerHTML = `${head('Notes')}<button class="btn" id="nNew">+ New note ${GPS.pos ? 'here' : 'in the middle'}</button><p class="muted">${state} A long press on the map also makes a note there.</p>
       ${NB.list.length > 4 ? `<input id="nFind" type="search" placeholder="Find in notes" value="${esc(NB.find)}">` : ''}
       ${tags.length ? `<div class="tagrow">${tags.map(t => `<button class="tag${NB.tag === t ? ' on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
-      <ul>${shown.map(n => `<li><button data-id="${esc(n.id)}"><b>${esc(n.title || 'Untitled')}</b><small>${when(n)} · ${onMap(n) ? `${km(Math.hypot(n._e - from.e, n._n - from.n))} ${GPS.pos ? 'from you' : 'away'}` : 'not on this map'}${n.photos?.length ? ` · ${n.photos.length} photo${n.photos.length === 1 ? '' : 's'}` : ''}${n.tags?.length ? ` · ${n.tags.map(esc).join(', ')}` : ''}</small></button></li>`).join('') || '<li><p class="muted">No notes yet.</p></li>'}</ul>`;
+      <ul>${shown.map(n => `<li><button data-id="${esc(n.id)}"><b>${n.must ? '<span class="must">●</span> ' : ''}${esc(n.title || 'Untitled')}</b><small>${when(n)} · ${onMap(n) ? `${km(Math.hypot(n._e - from.e, n._n - from.n))} ${GPS.pos ? 'from you' : 'away'}` : 'not on this map'}${n.photos?.length ? ` · ${n.photos.length} photo${n.photos.length === 1 ? '' : 's'}` : ''}${n.tags?.length ? ` · ${n.tags.map(esc).join(', ')}` : ''}</small></button></li>`).join('') || '<li><p class="muted">No notes yet.</p></li>'}</ul>`;
     bindX();
     $('#nNew').onclick = () => { const p = GPS.pos || { e: V.cx, n: V.cy }; noteNew(p.e, p.n, GPS.pos ? 'at your position' : 'in the middle of the map'); };
     $('#nFind') && ($('#nFind').oninput = e => { NB.find = e.target.value; const c = e.target.selectionStart; sheetUi().then(() => { const i = $('#nFind'); i.focus(); i.setSelectionRange(c, c); }); });
@@ -369,7 +369,7 @@ async function sheetUi() {
   }
   if (sheetView === 'note') {
     const n = NB.list.find(x => x.id === NB.open); if (!n) return sheet('list');
-    el.innerHTML = `${head(esc(n.title || 'Untitled'))}<p class="muted">${when(n)}${GPS.pos && onMap(n) ? ` · ${km(Math.hypot(n._e - GPS.pos.e, n._n - GPS.pos.n))} from you` : ''}</p>
+    el.innerHTML = `${head(esc(n.title || 'Untitled'))}${n.must ? '<p class="must">● Must visit</p>' : ''}<p class="muted">${when(n)}${GPS.pos && onMap(n) ? ` · ${km(Math.hypot(n._e - GPS.pos.e, n._n - GPS.pos.n))} from you` : ''}</p>
       ${n.tags?.length ? `<div class="tagrow">${n.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
       <div class="ntext">${linkify(n.text) || '<span class="muted">No text.</span>'}</div><div class="phs" id="nPh"></div>
       ${onMap(n) ? '<button class="btn alt" id="nShow">Show on the map</button>' : '<p class="muted">This place is outside this area’s map.</p>'}
@@ -390,6 +390,7 @@ async function sheetUi() {
     el.innerHTML = `${head(n.id ? 'Edit note' : 'New note')}
       <label>Title<input id="eT" value="${esc(n.title || '')}" placeholder="What is here"></label>
       <label>Text<textarea id="eX" rows="5" placeholder="Observations, links…">${esc(n.text || '')}</textarea></label>
+      <label class="chk"><input type="checkbox" id="eM"${n.must ? ' checked' : ''}> Must visit <span class="muted">(red pin)</span></label>
       <label>Tags, separated by commas<input id="eG" value="${esc(n.tags.join(', '))}" autocapitalize="off"></label>
       ${tags.length ? `<div class="tagrow">${tags.map(t => `<button class="tag" data-add="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>` : ''}
       <div class="phs" id="ePh"></div>
@@ -399,7 +400,8 @@ async function sheetUi() {
       <p class="muted">Placed ${esc(n._how || '')}. Tap the map to move it.</p>
       <div class="row"><button class="btn alt" id="eC">Cancel</button><button class="btn" id="eS">Save</button></div>`;
     bindX();
-    const keep = () => { n.title = $('#eT').value; n.text = $('#eX').value; n.tags = $('#eG').value.split(',').map(t => t.trim()).filter(Boolean).filter((t, i, a) => a.indexOf(t) === i); };
+    const keep = () => { n.title = $('#eT').value; n.text = $('#eX').value; n.tags = $('#eG').value.split(',').map(t => t.trim()).filter(Boolean).filter((t, i, a) => a.indexOf(t) === i); n.must = $('#eM').checked; };
+    $('#eM').onchange = () => { keep(); redraw(); };
     for (const id of ['eT', 'eX', 'eG']) $('#' + id).oninput = () => { keep(); if (id === 'eT') redraw(); };
     el.querySelectorAll('[data-add]').forEach(b => (b.onclick = () => { keep(); n.tags.push(b.dataset.add); sheetUi(); }));
     const addPhotos = async e => {
