@@ -2,7 +2,7 @@
 // shading from raw elevation tiles, and a plain WebGL2 3D view.
 import { parseCoords, fmtCoords, couldSwap } from './coords.js';
 import { ico, hydrateIcons, iconPath, drawIcon } from './icons.js';
-import { Notes, shrinkPhoto, linkify } from './field/notes-core.js';
+import { Notes, shrinkPhoto, photoPlace, linkify } from './field/notes-core.js';
 hydrateIcons();
 const $ = s => document.querySelector(s);
 const MAPC = '#8ab4f8';   // areas, pin and drawing on the dark map (Google's blue for dark maps)
@@ -2374,11 +2374,12 @@ async function noteViewUi() {
     <button class="text danger" id="nDel">${ico('trash-2', 16)} ${NOTES.dropAsk ? 'Tap again to remove this note' : 'Remove'}</button>`;
   $('#nBack').onclick = () => { NOTES.open = null; NOTES.dropAsk = false; notesUi(); };
   $('#nGo').onclick = () => noteGo(n);
-  $('#nEdit').onclick = () => { NOTES.edit = { ...n, tags: [...(n.tags || [])] }; NOTES.pending = []; notesUi(); draw(); };
+  $('#nEdit').onclick = () => { NOTES.edit = { ...n, tags: [...(n.tags || [])] }; NOTES.pending = []; NOTES.found = null; NOTES.photoMsg = ''; notesUi(); draw(); };
   $('#nDel').onclick = async () => { if (!NOTES.dropAsk) { NOTES.dropAsk = true; return noteViewUi(); } NOTES.dropAsk = false; await NOTES.store.remove(n.id); NOTES.open = null; await notesRefresh(); notesSync(); };
   const urls = await photoThumbs(n.photos || []);
   $('#nPhotos').innerHTML = urls.map((u, i) => u ? `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="Photo ${i + 1}"></a>` : '<span class="ph">not here yet</span>').join('');
 }
+const near = (a, b) => Math.abs(a.lat - b.lat) < 1e-6 && Math.abs(a.lon - b.lon) < 1e-6;
 function noteGo(n) {
   if (S.d3) $('#d2').click();
   V.mx = lonToX(n.lon); V.my = latToY(n.lat); if (V.z < 15) V.z = 16; draw(); idle();
@@ -2392,23 +2393,36 @@ async function noteEditUi() {
     <label class="fld">Tags <small>separated by commas</small><input id="neTags" value="${esc(n.tags.join(', '))}" placeholder="e.g. dolmen, to visit"></label>
     ${tags.length ? `<div class="chips small">${tags.map(t => `<button class="chip" data-addtag="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>` : ''}
     <div class="fld">Photos<div class="nphotos" id="nePhotos"></div><label class="wide alt filebtn">${ico('image-plus', 18)} <span>Add photos</span><input type="file" id="neFiles" accept="image/*" multiple hidden></label></div>
-    <p class="hint">${ico('crosshair', 14)} Position: ${fmtCoords(n)}. Click the map to move it.</p>
+    ${NOTES.photoMsg ? `<p class="hint warnhint">${NOTES.photoMsg}</p>` : ''}
+    <p class="hint">${ico('crosshair', 14)} Position: ${fmtCoords(n)}${NOTES.found && near(NOTES.found, n) ? ' (the photo\'s location)' : ''}. Click the map to move it.</p>
+    ${NOTES.found && !near(NOTES.found, n) ? `<button class="wide alt" id="neHere">${ico('map-pin', 18)} <span>Use the photo's location</span></button>` : ''}
     <div class="two-btn"><button class="wide alt" id="neCancel">Cancel</button><button class="wide" id="neSave">${ico('check', 18)} <span>Save</span></button></div>`;
   const keep = () => { n.title = $('#neTitle').value; n.text = $('#neText').value; n.tags = $('#neTags').value.split(',').map(t => t.trim()).filter(Boolean).filter((t, i, a) => a.indexOf(t) === i); };
   for (const id of ['neTitle', 'neText', 'neTags']) $('#' + id).oninput = keep;
   $('#noteView').querySelectorAll('[data-addtag]').forEach(b => (b.onclick = () => { keep(); n.tags.push(b.dataset.addtag); noteEditUi(); }));
-  $('#neFiles').onchange = async e => { keep(); for (const f of e.target.files) { try { NOTES.pending.push(await shrinkPhoto(f)); } catch {} } noteEditUi(); };
-  $('#neCancel').onclick = () => { NOTES.edit = null; NOTES.pending = []; notesUi(); draw(); };
+  $('#neFiles').onchange = async e => {
+    keep(); let found = null, failed = 0, none = 0;
+    for (const f of e.target.files) {
+      const at = await photoPlace(f); if (at) found = found || at; else none++;
+      try { NOTES.pending.push(await shrinkPhoto(f)); } catch { failed++; }
+    }
+    if (found) NOTES.found = found;
+    NOTES.photoMsg = [failed ? `${failed === 1 ? 'One photo' : failed + ' photos'} couldn't be opened here${found ? ' (its location was still read)' : ''}. iPhone HEIC photos need to be exported as JPEG first.` : '',
+      !found && none && !NOTES.found ? 'No location was found in this photo.' : ''].filter(Boolean).join(' ');
+    noteEditUi();
+  };
+  $('#neHere') && ($('#neHere').onclick = () => { keep(); n.lat = NOTES.found.lat; n.lon = NOTES.found.lon; V.mx = lonToX(n.lon); V.my = latToY(n.lat); if (V.z < 15) V.z = 16; noteEditUi(); draw(); idle(); });
+  $('#neCancel').onclick = () => { NOTES.edit = null; NOTES.pending = []; NOTES.found = null; NOTES.photoMsg = ''; notesUi(); draw(); };
   $('#neSave').onclick = async () => {
     keep(); $('#neSave').disabled = true;
     const saved = await NOTES.store.save(n, NOTES.pending);
-    NOTES.edit = null; NOTES.pending = []; NOTES.open = saved.id; await notesRefresh(); notesSync();
+    NOTES.edit = null; NOTES.pending = []; NOTES.found = null; NOTES.photoMsg = ''; NOTES.open = saved.id; await notesRefresh(); notesSync();
   };
   const old = await photoThumbs(n.photos || []), fresh = NOTES.pending.map(p => URL.createObjectURL(p.blob));
   $('#nePhotos').innerHTML = [...old, ...fresh].map(u => (u ? `<img src="${u}" alt="">` : '<span class="ph"></span>')).join('');
 }
 $('#noteNew').onclick = () => {
-  NOTES.open = null; NOTES.pending = [];
+  NOTES.open = null; NOTES.pending = []; NOTES.found = null; NOTES.photoMsg = '';
   NOTES.edit = { title: '', text: '', tags: NOTES.tag ? [NOTES.tag] : [], lat: yToLat(V.my), lon: xToLon(V.mx), photos: [] };
   if (S.d3) $('#d2').click();
   notesUi(); draw(); setTimeout(() => $('#neTitle')?.focus(), 30);

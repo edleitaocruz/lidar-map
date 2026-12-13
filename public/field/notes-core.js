@@ -34,6 +34,37 @@ export async function shrinkPhoto(file, max = 2000) {
   return { blob, w, h };
 }
 
+/**
+ * Where a photo was taken, from its Exif GPS tags: { lat, lon } or null.
+ * Works for JPEG and for HEIC (the Exif block is found by its "Exif\0\0" marker), even when the picture itself can't be opened.
+ */
+export async function photoPlace(file) {
+  try {
+    const u = new Uint8Array(await file.slice(0, 8 << 20).arrayBuffer());
+    for (let i = 0; i < u.length - 14; i++) {
+      if (u[i] !== 0x45 || u[i + 1] !== 0x78 || u[i + 2] !== 0x69 || u[i + 3] !== 0x66 || u[i + 4] || u[i + 5]) continue;
+      const t = i + 6, le = u[t] === 0x49 && u[t + 1] === 0x49;
+      if (!le && !(u[t] === 0x4d && u[t + 1] === 0x4d)) continue;
+      const dv = new DataView(u.buffer, u.byteOffset + t, u.length - t);
+      const u16 = o => dv.getUint16(o, le), u32 = o => dv.getUint32(o, le);
+      if (u16(2) !== 42) continue;
+      const tags = ifd => { const out = {}, n = u16(ifd); for (let k = 0; k < n; k++) { const e = ifd + 2 + k * 12; out[u16(e)] = e; } return out; };
+      const gpsAt = tags(u32(4))[0x8825];
+      if (gpsAt == null) return null;
+      const g = tags(u32(gpsAt + 8));
+      const ref = tag => String.fromCharCode(dv.getUint8(g[tag] + 8));
+      const dms = tag => { const o = u32(g[tag] + 8); const r = j => u32(o + j * 8) / (u32(o + j * 8 + 4) || 1); return r(0) + r(1) / 60 + r(2) / 3600; };
+      if (g[2] == null || g[4] == null) return null;
+      let lat = dms(2), lon = dms(4);
+      if (g[1] != null && ref(1) === 'S') lat = -lat;
+      if (g[3] != null && ref(3) === 'W') lon = -lon;
+      if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (!lat && !lon)) return null;
+      return { lat: +lat.toFixed(7), lon: +lon.toFixed(7) };
+    }
+  } catch {}
+  return null;
+}
+
 /** Links in note text become clickable; everything else is escaped. */
 export function linkify(text) {
   const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

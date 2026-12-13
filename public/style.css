@@ -412,3 +412,5 @@ button.fold:hover h2{color:var(--blueInk)}
 #nkDone:not([hidden]){display:flex}
 .notepin{color:#e0a800}
 :root[data-theme=dark] .notepin{color:#f9c11a}
+.hint.warnhint{color:#b5651d}
+:root[data-theme="dark"] .hint.warnhint{color:#e8a86a}

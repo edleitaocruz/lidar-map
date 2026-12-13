@@ -20,7 +20,7 @@ function fromPT(x, y) {
   return [(lon0 + (d - (1 + 2 * T1 + C1) * d ** 3 / 6 + (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * ep2 + 24 * T1 * T1) * d ** 5 / 120) / c) / D, lat / D];
 }
 
-import { Notes, shrinkPhoto, linkify } from './notes-core.js';
+import { Notes, shrinkPhoto, photoPlace, linkify } from './notes-core.js';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -311,7 +311,7 @@ function longPress(tap, where) {
 }
 function noteNew(e, n, how) {
   const [lon, lat] = fromPT(e, n);
-  NB.edit = ptOf({ title: '', text: '', tags: NB.tag ? [NB.tag] : [], lat, lon, photos: [], _how: how }); NB.pending = []; NB.open = null;
+  NB.edit = ptOf({ title: '', text: '', tags: NB.tag ? [NB.tag] : [], lat, lon, photos: [], _how: how }); NB.pending = []; NB.found = null; NB.photoMsg = ''; NB.open = null;
   sheet('edit'); redraw();
 }
 function noteMove(e, n) { const [lon, lat] = fromPT(e, n); Object.assign(NB.edit, { lat, lon, _how: 'where you tapped' }); ptOf(NB.edit); sheetUi(); redraw(); }
@@ -361,7 +361,7 @@ async function sheetUi() {
       <button class="btn alt warn" id="nDel">${NB.dropAsk ? 'Tap again to remove' : 'Remove'}</button>`;
     bindX();
     $('#nBack').onclick = () => sheet('list');
-    $('#nEdit').onclick = () => { NB.edit = ptOf({ ...n, tags: [...(n.tags || [])], _how: 'where it was' }); NB.pending = []; sheet('edit'); redraw(); };
+    $('#nEdit').onclick = () => { NB.edit = ptOf({ ...n, tags: [...(n.tags || [])], _how: 'where it was' }); NB.pending = []; NB.found = null; NB.photoMsg = ''; sheet('edit'); redraw(); };
     $('#nShow') && ($('#nShow').onclick = () => { unfollow(); if (mode3d) G3.centre(n._e, n._n); else { V.cx = n._e; V.cy = n._n; if (V.s < 0.5) V.s = 0.8; } redraw(); });
     $('#nDel').onclick = async () => { if (!NB.dropAsk) { NB.dropAsk = true; return sheetUi(); } await NB.store.remove(n.id); NB.open = null; sheet('list'); await nbRefresh(); nbSync(); };
     const urls = await thumbs(n.photos || []);
@@ -378,18 +378,32 @@ async function sheetUi() {
       ${tags.length ? `<div class="tagrow">${tags.map(t => `<button class="tag" data-add="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>` : ''}
       <div class="phs" id="ePh"></div>
       <div class="row"><label class="filebtn" style="flex:1">📷 Take a photo<input type="file" id="eCam" accept="image/*" capture="environment" hidden></label><label class="filebtn" style="flex:1">From the library<input type="file" id="eF" accept="image/*" multiple hidden></label></div>
+      ${NB.photoMsg ? `<p class="muted warn">${NB.photoMsg}</p>` : ''}
+      ${NB.found && !(Math.abs(NB.found.lat - n.lat) < 1e-6 && Math.abs(NB.found.lon - n.lon) < 1e-6) ? `<button class="btn alt" id="eHere" style="width:100%">📍 Use the photo's location</button>` : ''}
       <p class="muted">Placed ${esc(n._how || '')}. Tap the map to move it.</p>
       <div class="row"><button class="btn alt" id="eC">Cancel</button><button class="btn" id="eS">Save</button></div>`;
     bindX();
     const keep = () => { n.title = $('#eT').value; n.text = $('#eX').value; n.tags = $('#eG').value.split(',').map(t => t.trim()).filter(Boolean).filter((t, i, a) => a.indexOf(t) === i); };
     for (const id of ['eT', 'eX', 'eG']) $('#' + id).oninput = () => { keep(); if (id === 'eT') redraw(); };
     el.querySelectorAll('[data-add]').forEach(b => (b.onclick = () => { keep(); n.tags.push(b.dataset.add); sheetUi(); }));
-    const addPhotos = async e => { keep(); busy('Preparing photos…'); for (const f of e.target.files) { try { NB.pending.push(await shrinkPhoto(f)); } catch {} } busy(null); sheetUi(); };
+    const addPhotos = async e => {
+      keep(); busy('Preparing photos…'); let found = null, none = 0;
+      for (const f of e.target.files) { const at = await photoPlace(f); if (at) found = found || at; else none++; try { NB.pending.push(await shrinkPhoto(f)); } catch {} }
+      busy(null);
+      if (found) NB.found = found;
+      NB.photoMsg = !found && none && !NB.found && e.target.id === 'eF' ? 'No location came with this photo. The iPad sometimes removes it when handing a photo to a web page.' : '';
+      sheetUi();
+    };
+    $('#eHere') && ($('#eHere').onclick = () => {
+      keep(); n.lat = NB.found.lat; n.lon = NB.found.lon; ptOf(n); n._how = "at the photo's location";
+      unfollow(); if (mode3d) G3.centre(n._e, n._n); else { V.cx = n._e; V.cy = n._n; if (V.s < 0.5) V.s = 0.8; }
+      sheetUi(); redraw();
+    });
     $('#eF').onchange = addPhotos; $('#eCam').onchange = addPhotos;
-    $('#eC').onclick = () => { const back = n.id; NB.edit = null; NB.pending = []; back ? noteOpen(back) : sheet('list'); redraw(); };
+    $('#eC').onclick = () => { const back = n.id; NB.edit = null; NB.pending = []; NB.found = null; NB.photoMsg = ''; back ? noteOpen(back) : sheet('list'); redraw(); };
     $('#eS').onclick = async () => {
       keep(); $('#eS').disabled = true; const { _how, _e, _n, ...clean } = n;
-      const saved = await NB.store.save(clean, NB.pending); NB.edit = null; NB.pending = [];
+      const saved = await NB.store.save(clean, NB.pending); NB.edit = null; NB.pending = []; NB.found = null; NB.photoMsg = '';
       await nbRefresh(); noteOpen(saved.id); nbSync();
     };
     const urls = [...await thumbs(n.photos || []), ...NB.pending.map(p => URL.createObjectURL(p.blob))];
