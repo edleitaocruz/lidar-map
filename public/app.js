@@ -2806,11 +2806,11 @@ const up2 = e => {
     else if (!last || Math.hypot(last[0] - tap.x, last[1] - tap.y) > 5) { d.pts.push([mx, my]); ui(); draw(); }
   }
   else if (MEAS.on && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') { const [mx, my] = toWld(tap.x, tap.y); measureAdd(mx, my); }
-  else if (NOTES.edit && !AR.editing && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') {
-    // Editing a note: a click on the map moves it there.
+  else if (NOTES.edit && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup') {
+    // Editing a note: a click on the map moves it there (even while an area's squares are being changed).
     const [mx, my] = toWld(tap.x, tap.y); NOTES.edit.lat = yToLat(my); NOTES.edit.lon = xToLon(mx); notesUi(); draw();
   }
-  else if (!AR.editing && tap && !tap.moved && pts.size === 1 && e.type === 'pointerup' && NOTES.hits.some(({ box: b }) => tap.x >= b[0] && tap.x <= b[2] && tap.y >= b[1] && tap.y <= b[3])) {
+  else if (tap && !tap.moved && pts.size === 1 && e.type === 'pointerup' && NOTES.hits.some(({ box: b }) => tap.x >= b[0] && tap.x <= b[2] && tap.y >= b[1] && tap.y <= b[3])) {
     const h = NOTES.hits.find(({ box: b }) => tap.x >= b[0] && tap.x <= b[2] && tap.y >= b[1] && tap.y <= b[3]);
     NOTES.open = h.n.id; NOTES.dropAsk = false; showTab('lib'); setLib('notes'); notesUi();
   }
