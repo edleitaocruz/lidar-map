@@ -104,7 +104,7 @@ try { const t = localStorage.getItem('lidar-theme') || 'device'; if (t === 'dark
   <section class="panel" id="p-lib" role="tabpanel" aria-labelledby="tab-lib" hidden>
     <div class="seg two libseg" role="group" aria-label="Places">
       <button data-lib="areas" aria-pressed="true"><i data-i="grid-2x2" data-s="16"></i> Areas <b id="libAreasN"></b></button>
-      <button data-lib="notes" aria-pressed="false"><i data-i="sticky-note" data-s="16"></i> Notes <b id="libNotesN"></b></button>
+      <button data-lib="notes" aria-pressed="false"><i data-i="map-pin" data-s="16" class="notepin"></i> Notes <b id="libNotesN"></b></button>
     </div>
     <div id="libAreas">
       <p class="hint" id="noAreas">None yet. A new area downloads detailed 50 cm terrain for the 1 km squares you choose.</p>

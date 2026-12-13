@@ -410,3 +410,5 @@ button.fold:hover h2{color:var(--blueInk)}
 .nkform input{height:38px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink);padding:0 10px;font:inherit}
 #nkDone{display:flex;flex-direction:column;gap:6px}
 #nkDone:not([hidden]){display:flex}
+.notepin{color:#e0a800}
+:root[data-theme=dark] .notepin{color:#f9c11a}

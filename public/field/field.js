@@ -140,14 +140,27 @@ function labelsWith(g, proj) {
     const [x, y, sc] = at;
     if (p.min && sc < p.min) continue;
     if (x < -60 || y < -20 || x > W + 60 || y > H + 20) continue;
+    if (p.note) {
+      // A note: the map pin (as places are marked), in yellow, its name beside it.
+      g.font = '700 13px -apple-system,system-ui,sans-serif'; g.textAlign = 'left';
+      const tw = g.measureText(p.t).width, nb = [x - 12, y - 28, x + 16 + tw + 4, y + 2];
+      if (boxes.some(b => b[0] < nb[2] && b[2] > nb[0] && b[1] < nb[3] && b[3] > nb[1])) { g.textAlign = 'center'; continue; }
+      if (at[3] && at[3]()) { g.textAlign = 'center'; continue; }
+      boxes.push(nb); p._box = nb;
+      const k = 1.25; g.save(); if (p.editing) g.globalAlpha = 0.65; g.translate(x - 12 * k, y - 22 * k); g.scale(k, k);
+      const body = new Path2D('M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0');
+      g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 3; g.fillStyle = '#f9c11a'; g.fill(body); g.shadowColor = 'transparent';
+      g.strokeStyle = '#fff'; g.lineWidth = 1.6; g.stroke(body); g.fillStyle = '#fff'; g.beginPath(); g.arc(12, 10, 3, 0, 7); g.fill(); g.restore();
+      g.lineWidth = 4; g.strokeStyle = 'rgba(28,22,4,0.9)'; g.strokeText(p.t, x + 14, y - 18); g.fillStyle = '#ffe58a'; g.fillText(p.t, x + 14, y - 18);
+      g.textAlign = 'center'; continue;
+    }
     const fs = p.geo ? 13 : p.r <= 2 ? 14 : 12.5;
     g.font = `${p.geo || p.r <= 2 ? 700 : 600} ${fs}px -apple-system,system-ui,sans-serif`;
     const tw = g.measureText(p.t).width, bx = [x - tw / 2 - 3, y - fs - 8, x + tw / 2 + 3, y + 4];
     if (boxes.some(b => b[0] < bx[2] && b[2] > bx[0] && b[1] < bx[3] && b[3] > bx[1])) continue;
     if (at[3] && at[3]()) continue;   // hidden behind the terrain (3D): checked only for names that would be drawn
     boxes.push(bx); p._box = bx;
-    if (p.note) { const r = 6.5; g.beginPath(); g.arc(x, y - r * 1.6, r, Math.PI * 0.8, Math.PI * 2.2); g.lineTo(x, y); g.closePath(); g.fillStyle = p.editing ? 'rgba(242,196,107,.6)' : '#e8a33d'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); g.beginPath(); g.arc(x, y - r * 1.6, r * 0.38, 0, 7); g.fillStyle = '#fff'; g.fill(); }
-    else if (p.geo) { g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y); g.lineTo(x, y + 5); g.lineTo(x - 5, y); g.closePath(); g.fillStyle = '#ab47bc'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.stroke(); }
+    if (p.geo) { g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y); g.lineTo(x, y + 5); g.lineTo(x - 5, y); g.closePath(); g.fillStyle = '#ab47bc'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.stroke(); }
     else { g.beginPath(); g.arc(x, y, 2.6, 0, 7); g.fillStyle = '#1d211e'; g.fill(); g.strokeStyle = 'rgba(250,248,242,.9)'; g.lineWidth = 1.5; g.stroke(); }
     const ty = p.note ? y - 20 : y - 8;
     g.lineWidth = 3.2; g.strokeStyle = 'rgba(250,248,242,.92)'; g.strokeText(p.t, x, ty);
@@ -363,14 +376,16 @@ async function sheetUi() {
       <label>Text<textarea id="eX" rows="5" placeholder="Observations, links…">${esc(n.text || '')}</textarea></label>
       <label>Tags, separated by commas<input id="eG" value="${esc(n.tags.join(', '))}" autocapitalize="off"></label>
       ${tags.length ? `<div class="tagrow">${tags.map(t => `<button class="tag" data-add="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>` : ''}
-      <div class="phs" id="ePh"></div><label class="filebtn">Add photos (camera or library)<input type="file" id="eF" accept="image/*" multiple hidden></label>
+      <div class="phs" id="ePh"></div>
+      <div class="row"><label class="filebtn" style="flex:1">📷 Take a photo<input type="file" id="eCam" accept="image/*" capture="environment" hidden></label><label class="filebtn" style="flex:1">From the library<input type="file" id="eF" accept="image/*" multiple hidden></label></div>
       <p class="muted">Placed ${esc(n._how || '')}. Tap the map to move it.</p>
       <div class="row"><button class="btn alt" id="eC">Cancel</button><button class="btn" id="eS">Save</button></div>`;
     bindX();
     const keep = () => { n.title = $('#eT').value; n.text = $('#eX').value; n.tags = $('#eG').value.split(',').map(t => t.trim()).filter(Boolean).filter((t, i, a) => a.indexOf(t) === i); };
     for (const id of ['eT', 'eX', 'eG']) $('#' + id).oninput = () => { keep(); if (id === 'eT') redraw(); };
     el.querySelectorAll('[data-add]').forEach(b => (b.onclick = () => { keep(); n.tags.push(b.dataset.add); sheetUi(); }));
-    $('#eF').onchange = async e => { keep(); busy('Preparing photos…'); for (const f of e.target.files) { try { NB.pending.push(await shrinkPhoto(f)); } catch {} } busy(null); sheetUi(); };
+    const addPhotos = async e => { keep(); busy('Preparing photos…'); for (const f of e.target.files) { try { NB.pending.push(await shrinkPhoto(f)); } catch {} } busy(null); sheetUi(); };
+    $('#eF').onchange = addPhotos; $('#eCam').onchange = addPhotos;
     $('#eC').onclick = () => { const back = n.id; NB.edit = null; NB.pending = []; back ? noteOpen(back) : sheet('list'); redraw(); };
     $('#eS').onclick = async () => {
       keep(); $('#eS').disabled = true; const { _how, _e, _n, ...clean } = n;

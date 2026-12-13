@@ -729,15 +729,21 @@ function drawLabel(ctx, p, x, y, scale, boxes) {
   const [, , size] = PLACE_RANK[p.kind], fs = size * scale, geo = isGeo(p), special = geo || p.kind === 'peak' || p.kind === 'archaeological_site' || p.kind === 'ruins';
   const label = p.kind === 'peak' && p.ele ? `${p.name} ${Math.round(p.ele)} m` : p.name;
   ctx.font = `${p.kind === 'city' || p.kind === 'town' || p.kind === 'village' || p.src ? 700 : 600} ${p.src ? '' : geo ? 'italic ' : ''}${fs}px Roboto, system-ui, sans-serif`.replace('600 italic', 'italic 600');
+  if (p.kind === 'note') {
+    // A note: the same pin as the area's, in yellow, its name beside it (half-transparent while it is being placed).
+    const k = 1.15 * scale; ctx.font = `700 ${12.5 * scale}px Roboto, system-ui, sans-serif`;
+    const tw = ctx.measureText(label).width, nb = [x - 10 * k, y - 23 * k, x + 13 * k + tw + 4, y + 2];
+    if (boxes.some(b => b[0] < nb[2] && b[2] > nb[0] && b[1] < nb[3] && b[3] > nb[1])) return false;
+    boxes.push(nb);
+    ctx.save(); if (p.editing) ctx.globalAlpha = 0.65; drawPinHead(ctx, x, y, '#f9c11a', k);
+    ctx.textAlign = 'left'; ctx.lineWidth = 4 * scale; ctx.strokeStyle = 'rgba(28,22,4,0.9)'; ctx.strokeText(label, x + 11 * k, y - 15 * k);
+    ctx.fillStyle = '#ffe58a'; ctx.fillText(label, x + 11 * k, y - 15 * k); ctx.restore();
+    return nb;
+  }
   const w = ctx.measureText(label).width, ly = special ? y - fs * 0.9 : y, box = [x - w / 2 - 3, ly - fs * 0.6, x + w / 2 + 3, ly + fs * 0.6];
   if (boxes.some(b => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) return false;
   boxes.push(box);
-  if (p.kind === 'note') {
-    // A note: an amber pin (outlined while it is being placed).
-    const r = 5.5 * scale; ctx.beginPath(); ctx.arc(x, y - r * 1.6, r, Math.PI * 0.8, Math.PI * 2.2); ctx.lineTo(x, y); ctx.closePath();
-    ctx.lineWidth = 1.8 * scale; ctx.strokeStyle = '#fff'; ctx.fillStyle = p.editing ? 'rgba(242,196,107,.55)' : '#e8a33d'; ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.arc(x, y - r * 1.6, r * 0.38, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
-  } else if (geo) {
+  if (geo) {
     // A diamond: filled for an official geosite, hollow for a feature from OpenStreetMap.
     const d = (p.src ? 4.6 : 3.8) * scale;
     ctx.beginPath(); ctx.moveTo(x, y - d); ctx.lineTo(x + d, y); ctx.lineTo(x, y + d); ctx.lineTo(x - d, y); ctx.closePath();
@@ -760,7 +766,7 @@ function drawLabels(ctx, cw, ch, wx0, wy0, ws, scale, boxes = []) {
     const x = (p.mx - wx0) / ws, y = (wy0 - p.my) / ws;
     if (x < -50 || y < -20 || x > cw + 50 || y > ch + 20) continue;
     const box = drawLabel(ctx, p, x, y, scale, boxes);
-    if (box && p.kind === 'note' && scale === 1 && !p.editing) NOTES.hits.push({ box: [Math.min(box[0], x - 9), Math.min(box[1], y - 18), Math.max(box[2], x + 9), Math.max(box[3], y + 3)], n: p.note });
+    if (box && p.kind === 'note' && scale === 1 && !p.editing) NOTES.hits.push({ box, n: p.note });
     if (box && p.src && scale === 1) GEO.hits.push({ box: [Math.min(box[0], x - 7), Math.min(box[1], y - 7), Math.max(box[2], x + 7), Math.max(box[3], y + 7)], p });
   }
   ctx.restore();
@@ -1560,11 +1566,11 @@ function area3d() {
 }
 
 /** The pin symbol with its point at x, y. */
-function drawPinHead(ctx, x, y) {
-  // Lucide "map-pin", filled, its point (12, 22) on x, y.
-  const k = 1.5; ctx.save(); ctx.translate(x - 12 * k, y - 22 * k); ctx.scale(k, k);
+function drawPinHead(ctx, x, y, color = '#1a73e8', k = 1.5) {
+  // Lucide "map-pin", filled, its point (12, 22) on x, y. Blue for the area's pin, yellow for notes.
+  ctx.save(); ctx.translate(x - 12 * k, y - 22 * k); ctx.scale(k, k);
   const body = new Path2D('M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0');
-  ctx.fillStyle = '#1a73e8'; ctx.fill(body); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; ctx.stroke(body);
+  ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 3 / k; ctx.fillStyle = color; ctx.fill(body); ctx.shadowColor = 'transparent'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; ctx.stroke(body);
   ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(12, 10, 3, 0, 7); ctx.fill(); ctx.restore();
 }
 
