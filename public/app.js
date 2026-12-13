@@ -1106,13 +1106,17 @@ const G3 = (() => {
     } else { const r = res(); reg = { wx0: V.mx - W / 2 * r, wy0: V.my + H / 2 * r, ww: W * r, wh: H * r, trees: treesOnScreen() }; }
     // The model shows only once complete: built while hidden, then again when every detail tile has arrived.
     resize(); settling = true; c.style.visibility = 'hidden';
+    let more = false;
     try {
       await waitTiles(); await rebuild(false);
       const pending = () => [...queue.values()].filter(q => q.group === 'd').length + active.d, t0 = performance.now();
-      let more = false;
-      while (S.d3 && pending() && performance.now() - t0 < 120000) { more = true; busy(true, `Loading the details… ${pending()} piece${pending() === 1 ? '' : 's'} left`); await new Promise(r => setTimeout(r, 400)); }
-      if (more && S.d3) await rebuild(true);
-    } finally { settling = false; c.style.visibility = ''; busy(false); }
+      const left = () => `Loading the details… ${pending()} piece${pending() === 1 ? '' : 's'} left`;
+      while (S.d3 && pending() && performance.now() - t0 < 120000) {
+        if (!more) { more = true; busy(true, left()); } else $('#busy').textContent = left();   // one message, its text updated
+        await new Promise(r => setTimeout(r, 400));
+      }
+      if (more) { more = false; busy(false); if (S.d3) await rebuild(true); }
+    } finally { if (more) busy(false); settling = false; c.style.visibility = ''; }
     draw(); return true;
   }
   function resize() { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
