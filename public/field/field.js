@@ -369,7 +369,7 @@ async function sheetUi() {
   }
   if (sheetView === 'note') {
     const n = NB.list.find(x => x.id === NB.open); if (!n) return sheet('list');
-    el.innerHTML = `${head(esc(n.title || 'Untitled'))}${n.must ? '<p class="must">● Must visit</p>' : ''}<p class="muted">${when(n)}${GPS.pos && onMap(n) ? ` · ${km(Math.hypot(n._e - GPS.pos.e, n._n - GPS.pos.n))} from you` : ''}</p>
+    el.innerHTML = `${head(esc(n.title || 'Untitled'))}${n.must ? '<p class="must">● Must visit</p>' : ''}<div class="gpsrow"><b id="nGps">${n.lat.toFixed(6)}, ${n.lon.toFixed(6)}</b><button class="btn alt" id="nCopy">Copy</button></div><p class="muted">${when(n)}${GPS.pos && onMap(n) ? ` · ${km(Math.hypot(n._e - GPS.pos.e, n._n - GPS.pos.n))} from you` : ''}</p>
       ${n.tags?.length ? `<div class="tagrow">${n.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
       <div class="ntext">${linkify(n.text) || '<span class="muted">No text.</span>'}</div><div class="phs" id="nPh"></div>
       ${onMap(n) ? '<button class="btn alt" id="nShow">Show on the map</button>' : '<p class="muted">This place is outside this area’s map.</p>'}
@@ -377,6 +377,11 @@ async function sheetUi() {
       <button class="btn alt warn" id="nDel">${NB.dropAsk ? 'Tap again to remove' : 'Remove'}</button>`;
     bindX();
     $('#nBack').onclick = () => sheet('list');
+    $('#nCopy').onclick = async () => {
+      const t = $('#nGps').textContent;
+      try { await navigator.clipboard.writeText(t); } catch { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); }
+      $('#nCopy').textContent = 'Copied ✓'; setTimeout(() => $('#nCopy') && ($('#nCopy').textContent = 'Copy'), 1500);
+    };
     $('#nEdit').onclick = () => { NB.edit = ptOf({ ...n, tags: [...(n.tags || [])], _how: 'where it was' }); NB.pending = []; NB.found = null; NB.photoMsg = ''; sheet('edit'); redraw(); };
     $('#nShow') && ($('#nShow').onclick = () => { unfollow(); if (mode3d) G3.centre(n._e, n._n); else { V.cx = n._e; V.cy = n._n; if (V.s < 0.5) V.s = 0.8; } redraw(); });
     $('#nDel').onclick = async () => { if (!NB.dropAsk) { NB.dropAsk = true; return sheetUi(); } await NB.store.remove(n.id); NB.open = null; sheet('list'); await nbRefresh(); nbSync(); };

@@ -417,3 +417,5 @@ button.fold:hover h2{color:var(--blueInk)}
 .mustpin{color:#e5322d;vertical-align:-2px}
 .mustbadge{color:#e5322d;font-weight:600;margin:4px 0;display:flex;gap:4px;align-items:center}
 :root[data-theme=dark] .mustbadge,:root[data-theme=dark] .mustpin{color:#ff6b61}
+.ngps{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0 4px;padding:8px 10px;border-radius:10px;background:var(--chip, rgba(127,127,127,.12))}
+.ngps b{font-variant-numeric:tabular-nums;user-select:all}

@@ -2370,7 +2370,8 @@ async function photoThumbs(list) {
 async function noteViewUi() {
   const n = NOTES.list.find(x => x.id === NOTES.open); if (!n) { NOTES.open = null; return notesUi(); }
   $('#noteView').innerHTML = `<button class="text back" id="nBack">${ico('arrow-left', 18)} All notes</button>
-    <h3 class="ntitle">${esc(n.title || 'Untitled')}</h3><p class="hint">${noteWhen(n)} · ${fmtCoords(n)}</p>
+    <h3 class="ntitle">${esc(n.title || 'Untitled')}</h3><p class="hint">${noteWhen(n)}</p>
+    <div class="ngps"><span>${ico('navigation', 14)} <b id="nGps">${n.lat.toFixed(6)}, ${n.lon.toFixed(6)}</b></span><button class="chip" id="nCopy">${ico('copy', 13)} Copy</button></div>
     ${n.must ? `<p class="mustbadge">${ico('map-pin', 14)} Must visit</p>` : ''}
     ${n.tags?.length ? `<div class="chips small">${n.tags.map(t => `<span class="chip">${ico('tag', 13)} ${esc(t)}</span>`).join('')}</div>` : ''}
     <div class="ntext">${linkify(n.text) || '<span class="hint">No text.</span>'}</div>
@@ -2379,12 +2380,18 @@ async function noteViewUi() {
     <button class="text danger" id="nDel">${ico('trash-2', 16)} ${NOTES.dropAsk ? 'Tap again to remove this note' : 'Remove'}</button>`;
   $('#nBack').onclick = () => { NOTES.open = null; NOTES.dropAsk = false; notesUi(); };
   $('#nGo').onclick = () => noteGo(n);
+  $('#nCopy').onclick = () => copyText($('#nGps').textContent, $('#nCopy'));
   $('#nEdit').onclick = () => { NOTES.edit = { ...n, tags: [...(n.tags || [])] }; NOTES.pending = []; NOTES.found = null; NOTES.photoMsg = ''; notesUi(); draw(); };
   $('#nDel').onclick = async () => { if (!NOTES.dropAsk) { NOTES.dropAsk = true; return noteViewUi(); } NOTES.dropAsk = false; await NOTES.store.remove(n.id); NOTES.open = null; await notesRefresh(); notesSync(); };
   const urls = await photoThumbs(n.photos || []);
   $('#nPhotos').innerHTML = urls.map((u, i) => u ? `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="Photo ${i + 1}"></a>` : '<span class="ph">not here yet</span>').join('');
 }
 const near = (a, b) => Math.abs(a.lat - b.lat) < 1e-6 && Math.abs(a.lon - b.lon) < 1e-6;
+/** Puts text on the clipboard and says so on the button for a moment. */
+async function copyText(t, btn) {
+  try { await navigator.clipboard.writeText(t); } catch { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); }
+  const was = btn.innerHTML; btn.innerHTML = `${ico('check', 13)} Copied`; setTimeout(() => (btn.innerHTML = was), 1500);
+}
 function noteGo(n) {
   if (S.d3) $('#d2').click();
   V.mx = lonToX(n.lon); V.my = latToY(n.lat); if (V.z < 15) V.z = 16; draw(); idle();
