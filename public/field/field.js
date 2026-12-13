@@ -62,14 +62,30 @@ async function open(slug) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   SQS = meta.squares.map(s => {
     x0 = Math.min(x0, s.left); x1 = Math.max(x1, s.left + 1000); y0 = Math.min(y0, s.top - 1000); y1 = Math.max(y1, s.top);
-    const img = new Image(); img.decoding = 'async'; img.onload = () => draw(); img.src = `p/${slug}/${s.tex}`;
+    const img = new Image(); img.decoding = 'async';
     return { ...s, hf: s.h, img, h: null };
   });
   bbox = [x0, y0, x1, y1];
   resize(); fit(); busy(null); draw();
+  loadPictures(slug);
   savedUi();
   gpsStart();   // by default the view follows you (the browser asks for permission the first time)
   nbRefresh(); nbSync(); setInterval(nbSync, 60000); window.addEventListener('online', nbSync);
+}
+/** The relief pictures: the squares nearest the middle of the view first, four at a time, with a count while they come. */
+function loadPictures(slug) {
+  const list = SQS, todo = new Set(list); let done = 0, running = 0;
+  const show = () => { const el = $('#loading'); el.hidden = done >= list.length; el.textContent = `Loading the relief… ${done} of ${list.length}`; };
+  const next = () => {
+    while (running < 4 && todo.size && SQS === list) {
+      let best = null, bd = Infinity;
+      for (const s of todo) { const d = Math.hypot(s.left + 500 - V.cx, s.top - 500 - V.cy); if (d < bd) { bd = d; best = s; } }
+      todo.delete(best); running++;
+      const fin = () => { running--; done++; show(); draw(); if (mode3d) G3.texArrived?.(best); next(); };
+      best.img.onload = fin; best.img.onerror = fin; best.img.src = `p/${slug}/${best.tex}`;
+    }
+  };
+  show(); next();
 }
 function fit() { const [x0, y0, x1, y1] = bbox; V.cx = (x0 + x1) / 2; V.cy = (y0 + y1) / 2; V.s = Math.min(W / (x1 - x0), H / (y1 - y0)) * 0.9; }
 function busy(t) { $('#busy').hidden = !t; if (t) $('#busy').textContent = t; }
@@ -427,6 +443,14 @@ const G3 = (() => {
     U = { M: gl.getUniformLocation(prog, 'M'), col: gl.getUniformLocation(prog, 'col'), far: gl.getUniformLocation(prog, 'far') };
     return true;
   }
+  /** A square's picture as its texture; plain grey until the picture has arrived. */
+  function fillTex(tex, s) {
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    if (s.img.complete && s.img.naturalWidth) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, s.img); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); }
+    else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 124, 116, 255])); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); }
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+  function texArrived(s) { const m = meshes.find(x => x.sq === s); if (m && gl) { fillTex(m.tex, s); draw(); } }
   async function build() {
     await loadHeights(); busy('Building the 3D model…'); await new Promise(r => setTimeout(r, 30));
     for (const m of meshes) { gl.deleteVertexArray(m.vao); gl.deleteTexture(m.tex); }
@@ -458,9 +482,8 @@ const G3 = (() => {
       buf(pos, 'p', 3); buf(uv, 'uv', 2);
       const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.STATIC_DRAW);
       const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, s.img); gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      meshes.push({ vao, tex, count: idx.length });
+      fillTex(tex, s);
+      meshes.push({ vao, tex, count: idx.length, sq: s });
     }
     cam.dist = Math.max(x1 - x0, y1 - y0) * 1.1; cam.tx = 0; cam.tz = 0; cam.ty = 0;
     busy(null);
@@ -595,7 +618,7 @@ const G3 = (() => {
   c.addEventListener('wheel', e => { e.preventDefault(); unfollow(); cam.dist = clamp(cam.dist * Math.exp(e.deltaY * 0.0015), 30, 40000); draw(); }, { passive: false });
   /** The view turns around your position: the model's centre moves to it. */
   function centre(e, n) { if (!meshes.length) return; const h = heightAt(e, n); cam.tx = e - o[0]; cam.tz = -(n - o[1]); if (h === h) cam.ty = (h - zMid) * ex; }
-  return { enter, leave, draw, pick, centre, exag: v => { ex = v; meshes = []; } };
+  return { enter, leave, draw, pick, centre, texArrived, exag: v => { ex = v; meshes = []; } };
 })();
 // The button names the view it switches to: 3D on the map, 2D in the model. Measuring carries over.
 const viewBtn = () => { $('#scale').hidden = mode3d; $('#b3d').textContent = mode3d ? '2D' : '3D'; $('#b3d').setAttribute('aria-label', mode3d ? 'Back to the map' : '3D model'); };

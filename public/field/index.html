@@ -50,6 +50,7 @@
   #home ul{padding:0}
   #home a.pack{display:block;padding:14px 16px;background:var(--field);border-radius:14px;color:var(--ink);text-decoration:none}
   #home a.pack small{display:block;color:var(--mute)}
+  .loading{position:fixed;left:50%;bottom:calc(64px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--panel);padding:8px 14px;border-radius:999px;font-size:14px;box-shadow:0 2px 10px rgba(0,0,0,.45);pointer-events:none;z-index:5}
   .busy{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--panel);padding:14px 18px;border-radius:14px;box-shadow:0 2px 12px rgba(0,0,0,.5)}
   .sheet{position:fixed;top:calc(10px + var(--safeT));bottom:calc(10px + var(--safeB));right:calc(68px + var(--safeR));width:min(380px,calc(100% - 90px));background:var(--panel);border-radius:16px;box-shadow:0 2px 14px rgba(0,0,0,.55);overflow-y:auto;padding:14px 16px 18px;-webkit-overflow-scrolling:touch}
   .sheet h2{font-size:18px;margin:2px 0 8px;display:flex;align-items:center;justify-content:space-between}
@@ -95,6 +96,7 @@
 <div class="scale" id="scale" hidden></div>
 <div class="card" id="card" hidden></div>
 <div class="busy" id="busy" hidden></div>
+<div class="loading" id="loading" hidden></div>
 <aside class="sheet" id="sheet" hidden></aside>
 <div id="home" hidden>
   <h1>LiDAR field</h1>
